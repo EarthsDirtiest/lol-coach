@@ -12,7 +12,7 @@ export function riotClient(env, fetcher=(...args)=>globalThis.fetch(...args)) {
   async function get(region,path) {
     if(!env.RIOT_API_KEY)throw new HttpError(503,'Riot API key is not configured.');
     if(!regions.has(region))throw new HttpError(400,'Invalid Riot region.');
-    let r;try{r=await fetcher('https://'+region+'.api.riotgames.com'+path,{headers:{'X-Riot-Token':env.RIOT_API_KEY},signal:AbortSignal.timeout(15000),redirect:'error'});}catch(e){console.error('Riot outbound request failed', {type:e?.name||'Error'});throw new HttpError(502,'Could not reach Riot API from the Worker.');}
+    let r;try{r=await fetcher('https://'+region+'.api.riotgames.com'+path,{headers:{'X-Riot-Token':env.RIOT_API_KEY},signal:AbortSignal.timeout(15000),redirect:'manual'});}catch(e){console.error('Riot outbound request failed', {type:e?.name||'Error'});throw new HttpError(502,'Could not reach Riot API from the Worker.');}
     if(r.status===429)throw new HttpError(429,'Riot rate limit reached. Try again later.',Math.max(60,Number(r.headers.get('Retry-After'))||60));
     if(r.status===401||r.status===403)throw new HttpError(503,'Riot rejected the API key. Check that it is active and approved.',300);
     if(r.status===404)throw new HttpError(404,'Riot account or match not found.');
@@ -39,7 +39,7 @@ export function riotClient(env, fetcher=(...args)=>globalThis.fetch(...args)) {
       return m;
     },
     async roster() {
-      async function dd(path){const r=await fetcher('https://ddragon.leagueoflegends.com/'+path,{signal:AbortSignal.timeout(15000),redirect:'error'});if(!r.ok)throw new HttpError(502,'Champion roster unavailable.');return r.json();}
+      async function dd(path){const r=await fetcher('https://ddragon.leagueoflegends.com/'+path,{signal:AbortSignal.timeout(15000),redirect:'manual'});if(!r.ok)throw new HttpError(502,'Champion roster unavailable.');return r.json();}
       const patch=(await dd('api/versions.json'))[0];
       if(typeof patch!=='string'||!/^\d+\.\d+\.\d+$/.test(patch))throw new HttpError(502,'Invalid Data Dragon patch.');
       const roster=normalizeRoster((await dd('cdn/'+patch+'/data/en_US/champion.json')).data);

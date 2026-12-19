@@ -74,7 +74,7 @@ test('Riot client keeps credentials in header, encodes ID and routes SEA account
  let seen;const riot=riotClient({RIOT_API_KEY:'fake-test-key'},async(url,opts)=>{seen={url,opts};return Response.json(player)});
  await riot.account({name:'Test User',tag:'EUW',region:'sea'});
  assert.match(seen.url,/^https:\/\/asia\.api\.riotgames\.com\/riot\/account\/v1\/accounts\/by-riot-id\/Test%20User\/EUW$/);
- assert.equal(seen.opts.headers['X-Riot-Token'],'fake-test-key');assert.equal(seen.opts.redirect,'error');
+ assert.equal(seen.opts.headers['X-Riot-Token'],'fake-test-key');assert.equal(seen.opts.redirect,'manual');
  await assert.rejects(riot.account({name:'A',tag:'B',region:'bad'}),/valid Riot ID/);
 });
 test('Supabase update is revision-scoped and secret is only in server header',async()=>{
@@ -98,4 +98,10 @@ test('default fetch preserves runtime global receiver for Riot and Supabase',asy
    const list=await worker.fetch(new Request('https://worker.test/api/challenges',{headers}),envWithSecrets);
    assert.equal(list.status,200);assert.deepEqual(await list.json(),{challenges:[]});
  }finally{globalThis.fetch=realFetch;}
+});
+test('outbound clients reject redirect responses without following them',async()=>{
+ const riot=riotClient({RIOT_API_KEY:'fake-test-key'},async(url,opts)=>{assert.equal(opts.redirect,'manual');return new Response(null,{status:302,headers:{Location:'https://example.test'}})});
+ await assert.rejects(riot.account({name:'Test',tag:'EUW',region:'europe'}),/temporarily unavailable/);
+ const store=supabaseStore({SUPABASE_URL:'https://test.supabase.co',SUPABASE_SECRET_KEY:'sb_secret_test'},async(url,opts)=>{assert.equal(opts.redirect,'manual');return new Response(null,{status:302,headers:{Location:'https://example.test'}})});
+ await assert.rejects(store.list(),/database unavailable/);
 });

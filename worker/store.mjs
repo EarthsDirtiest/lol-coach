@@ -8,7 +8,7 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args)) 
     const headers={apikey:key,'Content-Type':'application/json',Prefer:'return=representation'};
     // Legacy JWT service-role key support; modern sb_secret keys use apikey only.
     if(key.startsWith('eyJ'))headers.Authorization='Bearer '+key;
-    let r;try{r=await fetcher(base+'/rest/v1/odyssey_challenges?'+new URLSearchParams(query),{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000),redirect:'error'});}catch(e){console.error('Supabase outbound request failed', {type:e?.name||'Error'});throw new HttpError(502,'Could not reach Supabase from the Worker.');}
+    let r;try{r=await fetcher(base+'/rest/v1/odyssey_challenges?'+new URLSearchParams(query),{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000),redirect:'manual'});}catch(e){console.error('Supabase outbound request failed', {type:e?.name||'Error'});throw new HttpError(502,'Could not reach Supabase from the Worker.');}
     if(!r.ok)throw new HttpError(502,'Challenge database unavailable.');
     return r.json();
   }
