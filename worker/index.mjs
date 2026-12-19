@@ -19,7 +19,7 @@ async function body(request){
   let size=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>4096){await reader.cancel();throw new HttpError(413,'Request too large.')}parts.push(value)}
   try{return JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()))}catch{throw new HttpError(400,'Invalid JSON.')}
 }
-export function makeWorker({fetcher=fetch,storeFactory=supabaseStore,riotFactory=riotClient,clock=Date.now}={}){
+export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFactory=supabaseStore,riotFactory=riotClient,clock=Date.now}={}){
   return {
     async fetch(request,env){
       const origin=request.headers.get('Origin');
@@ -61,7 +61,7 @@ export function makeWorker({fetcher=fetch,storeFactory=supabaseStore,riotFactory
           if(!match[2]&&method==='GET')return json(publicChallenge(row));
         }
         throw new HttpError(404,'Endpoint not found.');
-      }catch(e){return json({error:e instanceof HttpError?e.message:'Backend temporarily unavailable.'},e instanceof HttpError?e.status:502)}
+      }catch(e){if(!(e instanceof HttpError))console.error('Worker request failed', {route:new URL(request.url).pathname, type:e?.name||'Error'});return json({error:e instanceof HttpError?e.message:'Backend temporarily unavailable.'},e instanceof HttpError?e.status:502)}
     },
     async scheduled(_event,env,ctx){
       ctx.waitUntil((async()=>{const store=storeFactory(env,fetcher),now=clock(),row=await store.due(now);if(row)await syncRow(store,riotFactory(env,fetcher),row,now)})());

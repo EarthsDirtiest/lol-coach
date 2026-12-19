@@ -8,11 +8,11 @@ export function validateAccount(input) {
   if(!regions.has(region)||!name||name.length>32||!tag||tag.length>12)throw new HttpError(400,'Enter a valid Riot ID and match region.');
   return {name,tag,region};
 }
-export function riotClient(env, fetcher=fetch) {
+export function riotClient(env, fetcher=(...args)=>globalThis.fetch(...args)) {
   async function get(region,path) {
     if(!env.RIOT_API_KEY)throw new HttpError(503,'Riot API key is not configured.');
     if(!regions.has(region))throw new HttpError(400,'Invalid Riot region.');
-    const r=await fetcher('https://'+region+'.api.riotgames.com'+path,{headers:{'X-Riot-Token':env.RIOT_API_KEY},signal:AbortSignal.timeout(15000),redirect:'error'});
+    let r;try{r=await fetcher('https://'+region+'.api.riotgames.com'+path,{headers:{'X-Riot-Token':env.RIOT_API_KEY},signal:AbortSignal.timeout(15000),redirect:'error'});}catch(e){console.error('Riot outbound request failed', {type:e?.name||'Error'});throw new HttpError(502,'Could not reach Riot API from the Worker.');}
     if(r.status===429)throw new HttpError(429,'Riot rate limit reached. Try again later.',Math.max(60,Number(r.headers.get('Retry-After'))||60));
     if(r.status===401||r.status===403)throw new HttpError(503,'Riot rejected the API key. Check that it is active and approved.',300);
     if(r.status===404)throw new HttpError(404,'Riot account or match not found.');

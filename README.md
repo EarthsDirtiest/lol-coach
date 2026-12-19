@@ -39,7 +39,7 @@ The default allowed frontend origin in `wrangler.toml` is `https://earthsdirties
 ### 4. Connect your web app
 
 1. If needed, enable GitHub Pages from main / root. Open https://earthsdirtiest.github.io/lol-coach/.
-2. Open **Settings**. Enter the deployed Worker origin (https://rift-odyssey-api.YOUR-SUBDOMAIN.workers.dev), enter your own personal backend access token, and tick **Use Cloudflare / Supabase cloud progress**. Save.
+2. Open **Settings**. Enter the deployed Worker origin (https://lol-coach.YOUR-SUBDOMAIN.workers.dev), enter your own personal backend access token, and tick **Use Cloudflare / Supabase cloud progress**. Save.
 3. Connect your Riot ID (GameName#TAG), choose your match region, and start an A–Z challenge.
 4. Play a match, wait for Riot to publish it, then use Sync matches or wait for the cron. Check that the dashboard progress and match activity reflect the result. Reopen the site in another browser and enter the same backend URL and token to retrieve your cloud challenges.
 

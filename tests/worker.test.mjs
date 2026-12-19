@@ -82,3 +82,20 @@ test('Supabase update is revision-scoped and secret is only in server header',as
  assert.equal(await store.update({id:'abc',revision:4},{active:false}),null);
  const url=new URL(seen.url);assert.equal(url.searchParams.get('id'),'eq.abc');assert.equal(url.searchParams.get('revision'),'eq.4');assert.equal(seen.opts.headers.apikey,'sb_secret_test');assert.equal(JSON.parse(seen.opts.body).revision,5);
 });
+test('default fetch preserves runtime global receiver for Riot and Supabase',async()=>{
+ const realFetch=globalThis.fetch;
+ const envWithSecrets={...env,RIOT_API_KEY:'fake-test-key',SUPABASE_URL:'https://test.supabase.co',SUPABASE_SECRET_KEY:'sb_secret_test'};
+ try{
+   globalThis.fetch=async function(url){
+     assert.equal(this,globalThis,'Worker fetch must retain its global receiver');
+     if(url.startsWith('https://europe.api.riotgames.com/'))return Response.json(player);
+     if(url.startsWith('https://test.supabase.co/'))return Response.json([]);
+     throw Error('Unexpected request');
+   };
+   const worker=makeWorker();
+   const account=await worker.fetch(new Request('https://worker.test/api/account?region=europe&name=Test&tag=EUW',{headers}),envWithSecrets);
+   assert.equal(account.status,200);assert.equal((await account.json()).puuid,player.puuid);
+   const list=await worker.fetch(new Request('https://worker.test/api/challenges',{headers}),envWithSecrets);
+   assert.equal(list.status,200);assert.deepEqual(await list.json(),{challenges:[]});
+ }finally{globalThis.fetch=realFetch;}
+});
