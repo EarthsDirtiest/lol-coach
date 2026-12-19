@@ -15,9 +15,9 @@ The app retrieves the current English roster from Riot Data Dragon; frozen roste
 
 ## GitHub Pages
 
-The static frontend is made of index.html, styles.css, app.js, and engine.mjs. Configure GitHub Pages to deploy from the main branch and root directory. Pages is currently not enabled; private repositories may require an eligible paid GitHub plan. Do not make the repository public without deciding to do so.
+The static frontend is made of index.html, styles.css, app.js, and engine.js. Configure GitHub Pages to deploy from the main branch and root directory. Pages is currently not enabled; private repositories may require an eligible paid GitHub plan. Do not make the repository public without deciding to do so.
 
-GitHub Pages cannot run the Node backend or protect a Riot API secret. To connect a Pages frontend to Riot, deploy server.mjs plus the frontend files and engine.mjs to an HTTPS-capable Node host (Node 22 or newer). Set environment variables:
+GitHub Pages cannot run the Node backend or protect a Riot API secret. To connect a Pages frontend to Riot, deploy server.mjs plus the frontend files and engine.js to an HTTPS-capable Node host (Node 22 or newer). Set environment variables:
 
 - RIOT_API_KEY: Approved application secret.
 - HOST: 0.0.0.0
@@ -42,3 +42,4 @@ Alternatively host only the Node app, which serves both frontend and API on the 
 ## Tests
 
 Run npm test and npm run check. The tests use synthetic fixtures and mocked HTTP; real live Riot access requires a configured approved key. See Riot docs: https://developer.riotgames.com/docs/lol and https://developer.riotgames.com/policies/general.
+

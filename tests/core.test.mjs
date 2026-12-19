@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createChallenge,mergeMatches,evaluate,normalizeMatch,normalizeRoster,validateRules} from '../engine.mjs';
+import {createChallenge,mergeMatches,evaluate,normalizeMatch,normalizeRoster,validateRules} from '../engine.js';
 import {createAppServer} from '../server.mjs';
 const roster=[{id:'Ahri',key:103,name:'Ahri'},{id:'Aatrox',key:266,name:'Aatrox'},{id:'Akali',key:84,name:'Akali'}];
 const account={gameName:'Test',tagLine:'EUW',region:'europe',puuid:'p'.repeat(78)};
@@ -27,3 +27,4 @@ test('server protects secrets, account route uses Riot header, validates match r
  r=await fetch(baseURL+'/.env');assert.equal(r.status,404);
  r=await fetch(baseURL+'/');assert.equal(r.status,200);assert.match(await r.text(),/Rift Odyssey/);
 });
+

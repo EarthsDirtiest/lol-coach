@@ -2,11 +2,11 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {timingSafeEqual} from 'node:crypto';
-import {normalizeMatch} from './engine.mjs';
+import {normalizeMatch} from './engine.js';
 const root=new URL('./',import.meta.url);
 const regionSet=new Set(['europe','americas','asia','sea']);
 const staticFiles=new Map([
-  ['/','index.html'],['/index.html','index.html'],['/styles.css','styles.css'],['/app.js','app.js'],['/engine.mjs','engine.mjs']
+  ['/','index.html'],['/index.html','index.html'],['/styles.css','styles.css'],['/app.js','app.js'],['/engine.js','engine.js']
 ]);
 const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8'};
 class HttpError extends Error{constructor(status,message){super(message);this.status=status}}
@@ -60,3 +60,4 @@ if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
  if(!['127.0.0.1','localhost','::1'].includes(host)&&!token){console.error('Set API_ACCESS_TOKEN before exposing the server to the network.');process.exit(1)}
  createAppServer({riotKey:process.env.RIOT_API_KEY||'',accessToken:token,allowedOrigin:process.env.ALLOWED_ORIGIN||''}).listen(port,host,()=>console.log('Rift Odyssey available at http://'+host+':'+port));
 }
+
