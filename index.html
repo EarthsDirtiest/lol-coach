@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101726">
+  <meta name="description" content="Your personal League of Legends champion challenge tracker.">
+  <title>Rift Odyssey — Champion Challenges</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Rift Odyssey home"><span class="brand-mark">✦</span><span>RIFT<span class="brand-accent">ODYSSEY</span><small>CHAMPION CHALLENGES</small></span></a>
+    <div class="top-actions"><button class="ghost" id="account-btn">Connect Riot account</button><button class="icon-btn" id="settings-btn" title="Connection settings" aria-label="Connection settings">⚙</button></div>
+  </header>
+  <main id="app" class="main" aria-live="polite"></main>
+  <footer>Rift Odyssey isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.</footer>
+  <dialog id="modal"><div id="modal-body"></div></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
