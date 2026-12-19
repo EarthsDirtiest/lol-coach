@@ -1,0 +1,8 @@
+name = "rift-odyssey-api"
+main = "worker/index.mjs"
+compatibility_date = "2025-01-01"
+[vars]
+ALLOWED_ORIGIN = "https://earthsdirtiest.github.io"
+# Set SUPABASE_URL, SUPABASE_SECRET_KEY, RIOT_API_KEY and API_ACCESS_TOKEN as Worker secrets.
+[triggers]
+crons = ["*/5 * * * *"]

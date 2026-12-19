@@ -4,3 +4,7 @@
 node_modules/
 coverage/
 *.log
+
+.dev.vars
+.dev.vars.*
+.wrangler/
