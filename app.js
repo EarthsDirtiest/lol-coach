@@ -4,7 +4,7 @@ const storageKey='rift-odyssey.v1';
 function load(){try{return JSON.parse(localStorage.getItem(storageKey))||{}}catch{return {}}}
 let persisted=load(), cloud=Boolean(persisted.cloud), localChallenges=Array.isArray(persisted.challenges)?persisted.challenges:[], challenges=cloud?[]:localChallenges, account=persisted.account||null;
 let cloudLoading=false, optimizationActive=false, adminAllowed=false, adminLoading=false, adminData=null, adminError='', lastCloudRefresh=0;
-const HOSTED_BACKEND='https://lol-coach.rene-reuvekamp.workers.dev';
+const HOSTED_BACKEND=['riftodyssea.com','www.riftodyssea.com'].includes(location.hostname)?'https://api.riftodyssea.com':'https://lol-coach.rene-reuvekamp.workers.dev';
 const hosted=['earthsdirtiest.github.io','riftodyssea.com','www.riftodyssea.com'].includes(location.hostname);
 let authBooting=hosted, multiUser=false, authClient=null, authSession=null, authScreen='login', authError='', authNotice='', authEmail='', authBusy=false, authRecovery=false, authGeneration=0;
 let authInitError='', remember=true;

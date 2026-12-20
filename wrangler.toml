@@ -7,3 +7,7 @@ ALLOWED_ORIGIN = "https://earthsdirtiest.github.io,https://riftodyssea.com,https
 # Set SUPABASE_URL, SUPABASE_SECRET_KEY, RIOT_API_KEY and API_ACCESS_TOKEN as Worker secrets.
 [triggers]
 crons = ["* * * * *"]
+
+[[routes]]
+pattern = "api.riftodyssea.com"
+custom_domain = true

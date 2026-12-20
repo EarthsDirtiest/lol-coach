@@ -27,7 +27,7 @@ for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},
   const ctx={...engine,document,location:{...site,origin:'https://'+site.hostname,hash:''},localStorage:storage(values),sessionStorage:storage(sessionValues),crypto:globalThis.crypto,URLSearchParams,URL,AbortSignal,fetch,FormData:class{constructor(el){this.values=el.values}get(k){return this.values[k]??null}has(k){return Object.hasOwn(this.values,k)}},mockSDK:{createClient(url,key){assert.equal(url,'https://test.supabase.co');assert.equal(key,'sb_publishable_test');return {auth}}},setInterval(){},setTimeout(fn){queueMicrotask(fn)},clearTimeout(){},confirm:()=>true,console};
   vm.runInNewContext(source,ctx);
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
-  await settle();assert.match(root.innerHTML,/Welcome back/);assert.doesNotMatch(root.innerHTML,/Backend URL/);
+  await settle();assert.match(root.innerHTML,/Welcome back/);assert.doesNotMatch(root.innerHTML,/Backend URL/);assert.equal(calls.find(c=>c.url.endsWith('/api/config')).url,(site.hostname.endsWith('.github.io')?'https://lol-coach.rene-reuvekamp.workers.dev':'https://api.riftodyssea.com')+'/api/config');
   const click=id=>elements.get('#'+id).onclick();
   const submit=async values=>elements.get('#auth-form').onsubmit({preventDefault(){},currentTarget:{values}});
   click('auth-signup');await submit({email:'a@example.test',password:'test-password'});assert.equal(signupArgs.options.emailRedirectTo,'https://'+site.hostname+site.pathname);assert.match(root.innerHTML,/Check your email/);
