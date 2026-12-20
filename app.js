@@ -5,7 +5,7 @@ function load(){try{return JSON.parse(localStorage.getItem(storageKey))||{}}catc
 let persisted=load(), cloud=Boolean(persisted.cloud), localChallenges=Array.isArray(persisted.challenges)?persisted.challenges:[], challenges=cloud?[]:localChallenges, account=persisted.account||null;
 let cloudLoading=false, optimizationActive=false, adminAllowed=false, adminLoading=false, adminData=null, adminError='', lastCloudRefresh=0;
 const HOSTED_BACKEND='https://lol-coach.rene-reuvekamp.workers.dev';
-const hosted=location.hostname==='earthsdirtiest.github.io';
+const hosted=['earthsdirtiest.github.io','riftodyssea.com','www.riftodyssea.com'].includes(location.hostname);
 let authBooting=hosted, multiUser=false, authClient=null, authSession=null, authScreen='login', authError='', authNotice='', authEmail='', authBusy=false, authRecovery=false, authGeneration=0;
 let authInitError='', remember=true;
 let backend=Object.hasOwn(persisted,'backend')?persisted.backend:((location.hostname==='localhost'||location.hostname==='127.0.0.1')?'':(location.hostname.endsWith('.github.io')?null:location.origin));

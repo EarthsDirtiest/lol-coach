@@ -3,7 +3,7 @@ workers_dev = true
 main = "worker/index.mjs"
 compatibility_date = "2025-01-01"
 [vars]
-ALLOWED_ORIGIN = "https://earthsdirtiest.github.io"
+ALLOWED_ORIGIN = "https://earthsdirtiest.github.io,https://riftodyssea.com,https://www.riftodyssea.com"
 # Set SUPABASE_URL, SUPABASE_SECRET_KEY, RIOT_API_KEY and API_ACCESS_TOKEN as Worker secrets.
 [triggers]
 crons = ["* * * * *"]

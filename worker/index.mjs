@@ -24,11 +24,13 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
   return {
     async fetch(request,env){
       const origin=request.headers.get('Origin');
+      const allowedOrigins=(env.ALLOWED_ORIGIN||'').split(',').map(value=>value.trim()).filter(Boolean);
+      const originAllowed=Boolean(origin&&allowedOrigins.includes(origin));
       const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Vary':'Origin'};
-      if(origin&&origin===env.ALLOWED_ORIGIN)headers['Access-Control-Allow-Origin']=origin;
+      if(originAllowed)headers['Access-Control-Allow-Origin']=origin;
       const json=(data,status=200)=>Response.json(data,{status,headers});
       try{
-        if(origin&&origin!==env.ALLOWED_ORIGIN)throw new HttpError(403,'Origin not allowed.');
+        if(origin&&!originAllowed)throw new HttpError(403,'Origin not allowed.');
         if(request.method==='OPTIONS'){
           if(!origin)throw new HttpError(403,'Origin required.');
           return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Methods':'GET, POST, DELETE, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Max-Age':'600'}});

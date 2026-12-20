@@ -105,3 +105,13 @@ test('outbound clients reject redirect responses without following them',async()
  const store=supabaseStore({SUPABASE_URL:'https://test.supabase.co',SUPABASE_SECRET_KEY:'sb_secret_test'},async(url,opts)=>{assert.equal(opts.redirect,'manual');return new Response(null,{status:302,headers:{Location:'https://example.test'}})});
  await assert.rejects(store.list(),/database unavailable/);
 });
+
+test('CORS allows each exact configured frontend during domain migration',async()=>{
+ const worker=makeWorker();const config={ALLOWED_ORIGIN:'https://earthsdirtiest.github.io, https://riftodyssea.com, https://www.riftodyssea.com'};
+ for(const origin of config.ALLOWED_ORIGIN.split(',').map(v=>v.trim())){
+  const r=await worker.fetch(new Request('https://worker.test/api/config',{method:'OPTIONS',headers:{Origin:origin}}),config);assert.equal(r.status,204);assert.equal(r.headers.get('Access-Control-Allow-Origin'),origin);
+ }
+ for(const origin of ['https://riftodyssea.com.evil.test','http://riftodyssea.com','null']){
+  const r=await worker.fetch(new Request('https://worker.test/api/config',{method:'OPTIONS',headers:{Origin:origin}}),config);assert.equal(r.status,403);assert.equal(r.headers.get('Access-Control-Allow-Origin'),null);
+ }
+});

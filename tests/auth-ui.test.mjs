@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import * as engine from '../engine.js';
-test('hosted sign-in uses discovered config and session token, without backend settings',async()=>{
+for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},{hostname:'riftodyssea.com',pathname:'/'},{hostname:'www.riftodyssea.com',pathname:'/'}])test('hosted sign-in uses discovered config at '+site.hostname,async()=>{
   const source=(await readFile(new URL('../app.js',import.meta.url),'utf8'))
     .replace(/^import .*?from '\.\/engine\.js';\s*/,'')
     .replace("await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm')","mockSDK");
@@ -24,13 +24,13 @@ test('hosted sign-in uses discovered config and session token, without backend s
     if(String(url).endsWith('versions.json'))return Response.json([]);
     throw new Error('Unexpected request');
   };
-  const ctx={...engine,document,location:{hostname:'earthsdirtiest.github.io',origin:'https://earthsdirtiest.github.io',pathname:'/lol-coach/',hash:''},localStorage:storage(values),sessionStorage:storage(sessionValues),crypto:globalThis.crypto,URLSearchParams,URL,AbortSignal,fetch,FormData:class{constructor(el){this.values=el.values}get(k){return this.values[k]??null}has(k){return Object.hasOwn(this.values,k)}},mockSDK:{createClient(url,key){assert.equal(url,'https://test.supabase.co');assert.equal(key,'sb_publishable_test');return {auth}}},setInterval(){},setTimeout(fn){queueMicrotask(fn)},clearTimeout(){},confirm:()=>true,console};
+  const ctx={...engine,document,location:{...site,origin:'https://'+site.hostname,hash:''},localStorage:storage(values),sessionStorage:storage(sessionValues),crypto:globalThis.crypto,URLSearchParams,URL,AbortSignal,fetch,FormData:class{constructor(el){this.values=el.values}get(k){return this.values[k]??null}has(k){return Object.hasOwn(this.values,k)}},mockSDK:{createClient(url,key){assert.equal(url,'https://test.supabase.co');assert.equal(key,'sb_publishable_test');return {auth}}},setInterval(){},setTimeout(fn){queueMicrotask(fn)},clearTimeout(){},confirm:()=>true,console};
   vm.runInNewContext(source,ctx);
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
   await settle();assert.match(root.innerHTML,/Welcome back/);assert.doesNotMatch(root.innerHTML,/Backend URL/);
   const click=id=>elements.get('#'+id).onclick();
   const submit=async values=>elements.get('#auth-form').onsubmit({preventDefault(){},currentTarget:{values}});
-  click('auth-signup');await submit({email:'a@example.test',password:'test-password'});assert.equal(signupArgs.options.emailRedirectTo,'https://earthsdirtiest.github.io/lol-coach/');assert.match(root.innerHTML,/Check your email/);
+  click('auth-signup');await submit({email:'a@example.test',password:'test-password'});assert.equal(signupArgs.options.emailRedirectTo,'https://'+site.hostname+site.pathname);assert.match(root.innerHTML,/Check your email/);
   click('auth-forgot');await submit({email:'a@example.test'});assert.equal(recoveryArgs[0],'a@example.test');assert.match(root.innerHTML,/check your email/i);
   click('auth-login');await submit({email:'a@example.test',password:'test-password',remember:'on'});await settle();
   assert.match(root.innerHTML,/Your journey awaits/);assert.equal(elements.get('#account-btn').textContent,'Tester#EUW');
