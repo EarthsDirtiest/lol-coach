@@ -18,8 +18,9 @@ test('hosted sign-in uses discovered config and session token, without backend s
   const fetch=async(url,opt={})=>{
     calls.push({url,opt});
     if(String(url).endsWith('/api/config'))return Response.json({enabled:true,url:'https://test.supabase.co',key:'sb_publishable_test'});
-    if(String(url).endsWith('/api/profile'))return Response.json({account:{gameName:'Tester',tagLine:'EUW'}});
+    if(String(url).endsWith('/api/profile'))return Response.json({account:{gameName:'Tester',tagLine:'EUW'},optimized:true,admin:true});
     if(String(url).endsWith('/api/challenges'))return Response.json({challenges:[]});
+    if(String(url).endsWith('/api/admin'))return Response.json({users:12,profiles:9,active:7,errors:0,daily:[],regions:[],recent_errors:[]});
     if(String(url).endsWith('versions.json'))return Response.json([]);
     throw new Error('Unexpected request');
   };
@@ -34,6 +35,7 @@ test('hosted sign-in uses discovered config and session token, without backend s
   click('auth-login');await submit({email:'a@example.test',password:'test-password',remember:'on'});await settle();
   assert.match(root.innerHTML,/Your journey awaits/);assert.equal(elements.get('#account-btn').textContent,'Tester#EUW');
   assert.ok(calls.filter(c=>c.url.endsWith('/api/profile')||c.url.endsWith('/api/challenges')).every(c=>c.opt.headers.Authorization==='Bearer user-session-token'));
+  elements.get('#settings-btn').onclick();elements.get('#profile-admin').onclick();await settle();assert.match(root.innerHTML,/Admin dashboard/);assert.match(root.innerHTML,/Registered users/);assert.match(root.innerHTML,/>12</);
   elements.get('#settings-btn').onclick();await elements.get('#profile-logout').onclick();await settle();
   assert.match(root.innerHTML,/Welcome back/);assert.equal(elements.get('#account-btn').hidden,true);
 });

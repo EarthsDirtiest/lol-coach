@@ -34,3 +34,9 @@
 .auth-card .auth-links button{font-size:13px}
 .top-actions [hidden]{display:none}
 @media(max-width:540px){.auth-card{padding:24px;margin:12px auto}.auth-card h2{font-size:28px}.auth-links button{flex:1}}
+
+.admin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.admin-stat{padding:18px;display:grid;gap:7px;min-width:0}
+.admin-stat strong{font-family:Georgia,serif;font-size:30px;color:var(--gold2);overflow-wrap:anywhere}
+.admin-stat .muted{font-size:13px}
+@media(max-width:540px){.admin-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.admin-stat{padding:13px}.admin-stat strong{font-size:24px}}

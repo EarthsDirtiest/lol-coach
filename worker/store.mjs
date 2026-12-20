@@ -1,26 +1,44 @@
 import {HttpError} from './riot.mjs';
 import {authEnabled} from './auth.mjs';
+import {optimized,compactProgress} from './optimization.mjs';
 // Separate legacy and multi-user tables; only the Worker may write either.
 export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),ownerId=null) {
   const base=(env.SUPABASE_URL||'').replace(/\/$/,'');
   const key=env.SUPABASE_SECRET_KEY;
   if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(base)||!key)throw new HttpError(503,'Supabase is not configured.');
   const table=authEnabled(env)?'odyssey_user_challenges':'odyssey_challenges';
+  const opt=optimized(env);
   const scope=ownerId?{owner_id:'eq.'+ownerId}:{};
   async function request(query,method='GET',body,target=table,prefer='return=representation') {
     const headers={apikey:key,'Content-Type':'application/json',Prefer:prefer};
     if(key.startsWith('eyJ'))headers.Authorization='Bearer '+key;
     let r;try{r=await fetcher(base+'/rest/v1/'+target+'?'+new URLSearchParams(query),{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000),redirect:'manual'});}catch(e){console.error('Supabase outbound request failed', {type:e?.name||'Error'});throw new HttpError(502,'Could not reach Supabase from the Worker.');}
     if(!r.ok)throw new HttpError(502,'Challenge database unavailable.');
-    return r.json();
+    const text=await r.text();return text?JSON.parse(text):null;
   }
+  const rpc=(name,args={})=>request({},'POST',args,'rpc/'+name);
   return {
-    list:()=>request({select:'*',order:'created_at.desc',limit:'100',...scope}),
-    async get(id){return (await request({id:'eq.'+id,limit:'1',...scope}))[0]||null},
-    async insert(row){return (await request({},'POST',{...row,...(ownerId?{owner_id:ownerId}:{})}))[0]},
-    async update(row,changes){return (await request({id:'eq.'+row.id,revision:'eq.'+row.revision,...scope},'PATCH',{...changes,revision:row.revision+1}))[0]||null},
+    optimization:opt,
+    async permit(region){return rpc('odyssey_riot_permit',{p_region:region})},
+    async block(region,seconds){return rpc('odyssey_riot_block',{p_region:region,p_seconds:seconds})},
+    async claimMatch(region,id,token){return rpc('odyssey_cache_claim',{p_region:region,p_match:id,p_token:token})},
+    async finishMatch(region,id,token,participants){return rpc('odyssey_cache_finish',{p_region:region,p_match:id,p_token:token,p_participants:participants})},
+    async releaseMatch(region,id,token){return rpc('odyssey_cache_release',{p_region:region,p_match:id,p_token:token})},
+    async adminStats(){return rpc('odyssey_admin_stats')},
+    async prune(){return rpc('odyssey_prune_optimization')},
+    list:(detail=null)=>opt?rpc('odyssey_list_challenges',{p_owner:ownerId,p_detail:detail}):request({select:'*',order:'created_at.desc',limit:'100',...scope}),
+    async get(id){if(opt)return rpc('odyssey_hydrate_challenge',{p_id:id,p_owner:ownerId});return (await request({id:'eq.'+id,limit:'1',...scope}))[0]||null},
+    async insert(row){if(opt){const {matches,...metadata}=row.challenge;row={...row,challenge:metadata,progress:compactProgress(row.challenge)}}return (await request({},'POST',{...row,...(ownerId?{owner_id:ownerId}:{})}))[0]},
+    async update(row,changes){
+      if(opt&&changes.challenge){
+        const {matches,...metadata}=changes.challenge;
+        const delta=Object.fromEntries(Object.entries(matches||{}).filter(([id])=>!Object.hasOwn(row.challenge.matches||{},id)));
+        return rpc('odyssey_commit_challenge',{p_id:row.id,p_owner:ownerId,p_revision:row.revision,p_changes:{...changes,challenge:metadata},p_new_matches:delta,p_progress:compactProgress(changes.challenge)});
+      }
+      return (await request({id:'eq.'+row.id,revision:'eq.'+row.revision,...scope},'PATCH',{...changes,revision:row.revision+1}))[0]||null;
+    },
     async remove(id){return (await request({id:'eq.'+id,...scope},'DELETE')).length>0},
-    async due(now){return (await request({active:'eq.true',next_sync:'lte.'+new Date(now).toISOString(),order:'next_sync.asc',limit:'1'}))[0]||null},
+    async due(now){const row=(await request({active:'eq.true',next_sync:'lte.'+new Date(now).toISOString(),order:'next_sync.asc',limit:'1',...(opt?{select:'id'}:{})}))[0];return row?(opt?rpc('odyssey_hydrate_challenge',{p_id:row.id,p_owner:null}):row):null},
     async profile(){if(!ownerId)throw new HttpError(401,'Sign in first.');return (await request({owner_id:'eq.'+ownerId,limit:'1'},'GET',undefined,'odyssey_profiles'))[0]||null},
     async saveProfile(account){if(!ownerId)throw new HttpError(401,'Sign in first.');return (await request({on_conflict:'owner_id'},'POST',{owner_id:ownerId,account,linked_at:new Date().toISOString()},'odyssey_profiles','resolution=merge-duplicates,return=representation'))[0]},
   };
