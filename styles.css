@@ -22,3 +22,15 @@
 .small-action{padding:6px 11px;font-size:12px}
 .setting-group .error-text{margin-top:8px}
 @media(max-width:540px){.setting-group{padding:10px 11px 12px}.mode-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.mode-choices button:last-child{grid-column:1/-1}.role-choices{grid-template-columns:repeat(3,minmax(0,1fr))}.setting-choices{gap:7px}.setting-choice{font-size:13px}.challenge-settings{gap:11px;margin:18px 0}.wizard-controls{gap:8px}.wizard-controls button{padding:10px 12px}}
+
+/* Sign-in screen shares the existing Odyssey palette and responsive layout. */
+.auth-card{max-width:460px;margin:40px auto;padding:32px}
+.auth-card h2{font-family:Georgia,serif;font-size:32px;margin-bottom:8px}
+.auth-card .form{margin-top:24px}
+.auth-card .form input{min-height:44px}
+.auth-card .remember-label{display:flex;align-items:center;gap:8px}
+.auth-card .remember-label input{width:auto;min-height:auto;accent-color:var(--gold)}
+.auth-links{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.auth-card .auth-links button{font-size:13px}
+.top-actions [hidden]{display:none}
+@media(max-width:540px){.auth-card{padding:24px;margin:12px auto}.auth-card h2{font-size:28px}.auth-links button{flex:1}}

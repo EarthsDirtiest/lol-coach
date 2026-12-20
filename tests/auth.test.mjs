@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {makeWorker} from '../worker/index.mjs';
+import {supabaseStore} from '../worker/store.mjs';
+const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
+const id='33333333-3333-4333-8333-333333333333';
+const env={AUTH_ENABLED:'true',AUTH_ALLOWED_EMAILS:'a@example.test,b@example.test',SUPABASE_URL:'https://test.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test',SUPABASE_SECRET_KEY:'sb_secret_test',API_ACCESS_TOKEN:'legacy-token-'.repeat(4)};
+const account={gameName:'Tester',tagLine:'EUW',region:'europe',puuid:'p'.repeat(78)};
+const rules={mode:'ranked',roles:['JUNGLE'],condition:'wins',target:1};
+const roster=[{id:'Aatrox',key:266,name:'Aatrox'}];
+function fixture(){
+  const rows=new Map(),profiles=new Map(),calls=[];
+  const fetcher=async(url,opt)=>{
+    const u=new URL(url);assert.equal(u.origin,env.SUPABASE_URL);
+    if(u.pathname==='/auth/v1/user'){
+      assert.equal(opt.headers.apikey,env.SUPABASE_PUBLISHABLE_KEY);
+      const token=opt.headers.Authorization;
+      if(token==='Bearer token-a')return Response.json({id:a,role:'authenticated',email:'a@example.test',email_confirmed_at:'2025-01-01'});
+      if(token==='Bearer token-b')return Response.json({id:b,role:'authenticated',email:'b@example.test',email_confirmed_at:'2025-01-01'});
+      if(token==='Bearer token-outsider')return Response.json({id:b,role:'authenticated',email:'outside@example.test',email_confirmed_at:'2025-01-01'});
+      if(token==='Bearer token-unconfirmed')return Response.json({id:a,role:'authenticated',email:'a@example.test'});
+      return Response.json({}, {status:401});
+    }
+    assert.equal(opt.headers.apikey,env.SUPABASE_SECRET_KEY);
+    assert.ok(u.pathname.startsWith('/rest/v1/odyssey_'));
+    calls.push({path:u.pathname,method:opt.method,query:Object.fromEntries(u.searchParams),body:opt.body&&JSON.parse(opt.body)});
+    const db=u.pathname.endsWith('profiles')?profiles:rows;
+    const owner=u.searchParams.get('owner_id')?.slice(3);
+    const rowId=u.searchParams.get('id')?.slice(3);
+    const filters=x=>(!owner||x.owner_id===owner)&&(!rowId||x.id===rowId);
+    if(opt.method==='GET')return Response.json([...db.values()].filter(filters));
+    if(opt.method==='POST'){const row=JSON.parse(opt.body);db.set(row.id||row.owner_id,row);return Response.json([row]);}
+    if(opt.method==='DELETE'){const deleted=[...db.values()].filter(filters);deleted.forEach(row=>db.delete(row.id));return Response.json(deleted);}
+    throw Error('Unexpected mocked request');
+  };
+  const riot={account:async()=>account,roster:async()=>({roster,patch:'test'})};
+  const worker=makeWorker({fetcher,riotFactory:()=>riot});
+  const request=(path,token,method='GET',body)=>worker.fetch(new Request('https://worker.test'+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}),env);
+  return {request,rows,profiles,calls};
+}
+test('public auth configuration exposes only the publishable key and not backend credentials',async()=>{
+  const {request}=fixture();const r=await request('/api/config');assert.equal(r.status,200);assert.deepEqual(await r.json(),{enabled:true,url:env.SUPABASE_URL,key:env.SUPABASE_PUBLISHABLE_KEY});
+  const worker=makeWorker();const bad=await worker.fetch(new Request('https://worker.test/api/config'),{...env,SUPABASE_PUBLISHABLE_KEY:env.SUPABASE_SECRET_KEY});
+  assert.equal(bad.status,503);assert.ok(!(await bad.text()).includes(env.SUPABASE_SECRET_KEY));
+});
+test('auth mode rejects legacy access token, invalid JWT, unconfirmed email and uninvited user',async()=>{
+  const {request,calls}=fixture();
+  for(const token of [null,env.API_ACCESS_TOKEN,'token-invalid','token-unconfirmed'])assert.equal((await request('/api/challenges',token)).status,401);
+  assert.equal((await request('/api/challenges','token-outsider')).status,403);assert.equal(calls.length,0);
+});
+test('user challenge creation uses the saved profile and scopes list/get/delete/sync by authenticated owner',async()=>{
+  const {request,rows,profiles,calls}=fixture();
+  assert.equal((await request('/api/challenges','token-a','POST',{rules})).status,400);
+  assert.equal((await request('/api/profile','token-a','POST',{name:'Tester',tag:'EUW',region:'europe',owner_id:b})).status,200);
+  assert.equal(profiles.get(a).account.puuid,account.puuid);assert.equal(profiles.has(b),false);
+  assert.deepEqual(await (await request('/api/profile','token-b')).json(),{account:null});
+  const created=await request('/api/challenges','token-a','POST',{rules,account:{puuid:'fake'},owner_id:b});
+  assert.equal(created.status,201);const c=await created.json();assert.equal(c.account.puuid,account.puuid);assert.equal(rows.get(c.id).owner_id,a);
+  assert.equal((await (await request('/api/challenges','token-a')).json()).challenges.length,1);
+  assert.equal((await (await request('/api/challenges','token-b')).json()).challenges.length,0);
+  for(const [suffix,method] of [['','GET'],['','DELETE'],['/sync','POST']])assert.equal((await request('/api/challenges/'+c.id+suffix,'token-b',method)).status,404);
+  assert.ok(rows.has(c.id));assert.equal((await request('/api/challenges/'+c.id,'token-a','DELETE')).status,200);
+  assert.ok(calls.every(x=>x.path.includes('odyssey_user_challenges')||x.path.includes('odyssey_profiles')));
+});
+test('authenticated updates are both owner and revision scoped; cron uses the user table',async()=>{
+  const calls=[];const f=async(url,opts)=>{calls.push({url:new URL(url),opts});return Response.json([])};
+  await supabaseStore(env,f,a).update({id,revision:0},{active:false});
+  assert.equal(calls[0].url.searchParams.get('owner_id'),'eq.'+a);assert.equal(calls[0].url.searchParams.get('revision'),'eq.0');
+  await supabaseStore(env,f).due(Date.now());assert.match(calls[1].url.pathname,/odyssey_user_challenges$/);assert.equal(calls[1].url.searchParams.has('owner_id'),false);
+  await supabaseStore({...env,AUTH_ENABLED:'false'},f).list();assert.match(calls[2].url.pathname,/odyssey_challenges$/);
+});

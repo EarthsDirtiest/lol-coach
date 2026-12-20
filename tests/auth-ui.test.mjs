@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+import * as engine from '../engine.js';
+test('hosted sign-in uses discovered config and session token, without backend settings',async()=>{
+  const source=(await readFile(new URL('../app.js',import.meta.url),'utf8'))
+    .replace(/^import .*?from '\.\/engine\.js';\s*/,'')
+    .replace("await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm')","mockSDK");
+  const values=new Map(),sessionValues=new Map();
+  const storage=map=>({getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)});
+  const elements=new Map(),root={innerHTML:'',querySelectorAll:()=>[]};
+  const document={hidden:false,querySelector(selector){if(selector==='#app')return root;if(!elements.has(selector))elements.set(selector,{setAttribute(){},close(){this.open=false},showModal(){this.open=true}});return elements.get(selector)},addEventListener(){}};
+  const session={access_token:'user-session-token',user:{id:'user-a',email:'a@example.test'}};
+  let current=null,listener,signupArgs,recoveryArgs;
+  const auth={onAuthStateChange(fn){listener=fn},async getSession(){return {data:{session:current}}},async signInWithPassword(args){assert.equal(args.email,'a@example.test');current=session;listener('SIGNED_IN',current);return {data:{session:current}}},async signOut(){current=null;listener('SIGNED_OUT',null);return {}},async signUp(args){signupArgs=args;return {data:{session:null}}},async resetPasswordForEmail(...args){recoveryArgs=args;return {}}};
+  const calls=[];
+  const fetch=async(url,opt={})=>{
+    calls.push({url,opt});
+    if(String(url).endsWith('/api/config'))return Response.json({enabled:true,url:'https://test.supabase.co',key:'sb_publishable_test'});
+    if(String(url).endsWith('/api/profile'))return Response.json({account:{gameName:'Tester',tagLine:'EUW'}});
+    if(String(url).endsWith('/api/challenges'))return Response.json({challenges:[]});
+    if(String(url).endsWith('versions.json'))return Response.json([]);
+    throw new Error('Unexpected request');
+  };
+  const ctx={...engine,document,location:{hostname:'earthsdirtiest.github.io',origin:'https://earthsdirtiest.github.io',pathname:'/lol-coach/',hash:''},localStorage:storage(values),sessionStorage:storage(sessionValues),crypto:globalThis.crypto,URLSearchParams,URL,AbortSignal,fetch,FormData:class{constructor(el){this.values=el.values}get(k){return this.values[k]??null}has(k){return Object.hasOwn(this.values,k)}},mockSDK:{createClient(url,key){assert.equal(url,'https://test.supabase.co');assert.equal(key,'sb_publishable_test');return {auth}}},setInterval(){},setTimeout(fn){queueMicrotask(fn)},clearTimeout(){},confirm:()=>true,console};
+  vm.runInNewContext(source,ctx);
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  await settle();assert.match(root.innerHTML,/Welcome back/);assert.doesNotMatch(root.innerHTML,/Backend URL/);
+  const click=id=>elements.get('#'+id).onclick();
+  const submit=async values=>elements.get('#auth-form').onsubmit({preventDefault(){},currentTarget:{values}});
+  click('auth-signup');await submit({email:'a@example.test',password:'test-password'});assert.equal(signupArgs.options.emailRedirectTo,'https://earthsdirtiest.github.io/lol-coach/');assert.match(root.innerHTML,/Check your email/);
+  click('auth-forgot');await submit({email:'a@example.test'});assert.equal(recoveryArgs[0],'a@example.test');assert.match(root.innerHTML,/check your email/i);
+  click('auth-login');await submit({email:'a@example.test',password:'test-password',remember:'on'});await settle();
+  assert.match(root.innerHTML,/Your journey awaits/);assert.equal(elements.get('#account-btn').textContent,'Tester#EUW');
+  assert.ok(calls.filter(c=>c.url.endsWith('/api/profile')||c.url.endsWith('/api/challenges')).every(c=>c.opt.headers.Authorization==='Bearer user-session-token'));
+  elements.get('#settings-btn').onclick();await elements.get('#profile-logout').onclick();await settle();
+  assert.match(root.innerHTML,/Welcome back/);assert.equal(elements.get('#account-btn').hidden,true);
+});
