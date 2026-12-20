@@ -31,8 +31,19 @@ const toast=msg=>{const el=$('#toast');el.textContent=msg;el.hidden=false;clearT
 function asset(c,version=patch){return 'https://ddragon.leagueoflegends.com/cdn/'+encodeURIComponent(version)+'/img/champion/'+encodeURIComponent(c.id)+'.png'}
 function splash(c){return 'https://ddragon.leagueoflegends.com/cdn/img/champion/splash/'+encodeURIComponent(c.id)+'_0.jpg'}
 function current(){return challenges.find(c=>c.id===selected)}
-async function fetchJSON(url,options={}){const response=await fetch(url,{...options,signal:options.signal||AbortSignal.timeout(25000)});if(!response.ok){let msg='Request failed ('+response.status+').';try{msg=(await response.json()).error||msg}catch{}throw Error(msg)}return response.json()}
-async function getAPI(path,method='GET',body){let token=accessToken;if(multiUser){const generation=authGeneration;const {data,error}=await authClient.auth.getSession();if(generation!==authGeneration||error||!data.session)throw Error('Please sign in again.');token=data.session.access_token;}if(backend===null)throw Error('Configure your secure Riot backend in Settings first.');return fetchJSON(backend.replace(/\/$/,'')+path,{method,signal:AbortSignal.timeout(method==='POST'?150000:25000),headers:{...(token?{'Authorization':'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})})}
+async function fetchJSON(url,options={}){
+  const {timeout=25000,...request}=options;
+  // Older Safari versions do not provide AbortSignal.timeout().
+  const nativeSignal=request.signal||(typeof AbortSignal.timeout==='function'?AbortSignal.timeout(timeout):null);
+  const controller=nativeSignal?null:new AbortController();
+  const timer=controller?setTimeout(()=>controller.abort(),timeout):null;
+  try{
+    const response=await fetch(url,{...request,signal:nativeSignal||controller.signal});
+    if(!response.ok){let msg='Request failed ('+response.status+').';try{msg=(await response.json()).error||msg}catch{}throw Error(msg)}
+    return await response.json();
+  }finally{if(timer!==null)clearTimeout(timer)}
+}
+async function getAPI(path,method='GET',body){let token=accessToken;if(multiUser){const generation=authGeneration;const {data,error}=await authClient.auth.getSession();if(generation!==authGeneration||error||!data.session)throw Error('Please sign in again.');token=data.session.access_token;}if(backend===null)throw Error('Configure your secure Riot backend in Settings first.');return fetchJSON(backend.replace(/\/$/,'')+path,{method,timeout:method==='POST'?150000:25000,headers:{...(token?{'Authorization':'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})})}
 const progressOf=c=>cloud&&c.progress?c.progress:evaluate(c);
 async function refreshCloud(){
   if(!cloud||cloudLoading)return;
@@ -54,7 +65,7 @@ async function loadRoster(){
   }catch(e){rosterError=roster.length?'Using cached roster; could not check for a new patch.':'Unable to load champion roster. Check your connection.'}
   render();
 }
-function renderHeader(){const accountButton=$('#account-btn'),settings=$('#settings-btn');accountButton.textContent=account?account.gameName+'#'+account.tagLine:'Connect Riot account';accountButton.hidden=authBooting||multiUser&&(!authSession||authRecovery);settings.hidden=authBooting||multiUser&&(!authSession||authRecovery);if(multiUser){settings.textContent='Profile';settings.setAttribute?.('aria-label','Profile');settings.title='Your profile';}}
+function renderHeader(){const accountButton=$('#account-btn'),settings=$('#settings-btn');accountButton.textContent=account?account.gameName+'#'+account.tagLine:'Connect Riot account';accountButton.hidden=authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);settings.hidden=authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);if(multiUser){settings.textContent='Profile';settings.setAttribute?.('aria-label','Profile');settings.title='Your profile';}}
 function render(){renderHeader();if(authBooting||authInitError||multiUser&&(!authSession||authRecovery)){renderAuth();return}if(view==='admin'&&adminAllowed)renderAdmin();else if(view==='wizard')renderWizard();else if(view==='challenge'&&current())renderChallenge(current());else renderHome()}
 function challengeCard(c){let p=progressOf(c),total=c.rosterCount||c.roster?.length||1;return '<button class="card history-card" data-open="'+esc(c.id)+'"><span class="pill '+(p.finished?'gold':'')+'">'+(p.finished?'Completed':'In progress')+'</span><h3 style="margin-top:12px">A–Z Challenge</h3><div class="small">'+esc(modeText(c.rules.mode))+' · '+esc(roleText(c.rules.roles))+'</div><div class="track"><span style="width:'+100*p.index/total+'%"></span></div><div class="row"><strong>'+p.index+' / '+total+'</strong><span class="small right">'+(p.current?esc(p.current.name):'Finished')+'</span></div></button>'}
 function renderHome(){app.innerHTML=`
@@ -225,21 +236,28 @@ async function applySession(session){
 async function boot(){
   authInitError='';authBooting=hosted;render();
   if(hosted){
+    let stage='Secure API';
     try{
-      const config=await fetchJSON(HOSTED_BACKEND+'/api/config');
+      if(location.protocol==='http:'){
+        location.replace('https:'+location.href.slice(location.protocol.length));return;
+      }
+      const config=await fetchJSON(HOSTED_BACKEND+'/api/config',{cache:'no-store'});
+      if(!config?.enabled||!config.url||!config.key)throw Error('Authentication is not configured.');
       if(config.enabled){
         multiUser=true;cloud=true;backend=HOSTED_BACKEND;accessToken='';sessionStorage.removeItem('odyssey.access');
         challenges=[];account=null;selected=null;view='home';
         remember=sessionStorage.getItem('odyssey.remember')!=='0';
         const storage={getItem:key=>sessionStorage.getItem(key)??localStorage.getItem(key),setItem(key,value){if(remember){localStorage.setItem(key,value);sessionStorage.removeItem(key)}else{sessionStorage.setItem(key,value);localStorage.removeItem(key)}},removeItem(key){localStorage.removeItem(key);sessionStorage.removeItem(key)}};
         authRecovery=new URLSearchParams(location.hash.slice(1)).get('type')==='recovery';
-        const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm');
+        stage='Login library';
+        const {createClient}=await import('./vendor/supabase-2.120.1.js');
+        stage='Account service';
         authClient=createClient(config.url,config.key,{auth:{storage,storageKey:'odyssey.auth.v1',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,flowType:'implicit'}});
         authClient.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY')authRecovery=true;setTimeout(()=>applySession(session),0);});
         const {data,error}=await authClient.auth.getSession();if(error)throw error;
         authBooting=false;await applySession(data.session);render();return;
       }
-    }catch(e){authInitError=e.message||'Could not initialize authentication.';authBooting=false;render();return;}
+    }catch(e){authInitError=stage+' unavailable. '+(e.message||'Could not initialize authentication.');authBooting=false;render();return;}
   }
   authBooting=false;render();loadRoster();if(cloud)refreshCloud();else if(current())sync();
 }

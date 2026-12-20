@@ -6,7 +6,7 @@ import * as engine from '../engine.js';
 for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},{hostname:'riftodyssea.com',pathname:'/'},{hostname:'www.riftodyssea.com',pathname:'/'}])test('hosted sign-in uses discovered config at '+site.hostname,async()=>{
   const source=(await readFile(new URL('../app.js',import.meta.url),'utf8'))
     .replace(/^import .*?from '\.\/engine\.js';\s*/,'')
-    .replace("await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm')","mockSDK");
+    .replace("await import('./vendor/supabase-2.120.1.js')","mockSDK");
   const values=new Map(),sessionValues=new Map();
   const storage=map=>({getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)});
   const elements=new Map(),root={innerHTML:'',querySelectorAll:()=>[]};
@@ -38,4 +38,30 @@ for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},
   elements.get('#settings-btn').onclick();elements.get('#profile-admin').onclick();await settle();assert.match(root.innerHTML,/Admin dashboard/);assert.match(root.innerHTML,/Registered users/);assert.match(root.innerHTML,/>12</);
   elements.get('#settings-btn').onclick();await elements.get('#profile-logout').onclick();await settle();
   assert.match(root.innerHTML,/Welcome back/);assert.equal(elements.get('#account-btn').hidden,true);
+});
+
+test('insecure hosted startup upgrades to HTTPS without contacting the API',async()=>{
+  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
+  const redirectScript=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  let replaced;
+  vm.runInNewContext(redirectScript,{location:{protocol:'http:',hostname:'riftodyssea.com',href:'http://riftodyssea.com/?x=1#type=recovery',replace:v=>{replaced=v}}});
+  assert.equal(replaced,'https://riftodyssea.com/?x=1#type=recovery');
+  replaced=undefined;
+  vm.runInNewContext(redirectScript,{location:{protocol:'http:',hostname:'localhost',href:'http://localhost:8787/',replace:v=>{replaced=v}}});
+  assert.equal(replaced,undefined);
+});
+
+test('hosted startup exposes the failing stage and hides legacy connection settings',async()=>{
+  const source=(await readFile(new URL('../app.js',import.meta.url),'utf8'))
+    .replace(/^import .*?from '\.\/engine\.js';\s*/,'')
+    .replace("await import('./vendor/supabase-2.120.1.js')","mockSDK");
+  const elements=new Map(),root={innerHTML:'',querySelectorAll:()=>[]};
+  const document={hidden:false,querySelector(selector){if(selector==='#app')return root;if(!elements.has(selector))elements.set(selector,{setAttribute(){}});return elements.get(selector)},addEventListener(){}};
+  const storage={getItem:()=>null,setItem(){},removeItem(){}};
+  const context={...engine,document,location:{hostname:'riftodyssea.com',protocol:'https:',origin:'https://riftodyssea.com',pathname:'/',hash:''},localStorage:storage,sessionStorage:storage,URLSearchParams,URL,AbortSignal,fetch:async()=>{throw Error('Load failed')},setTimeout,clearTimeout,setInterval(){},mockSDK:{}};
+  vm.runInNewContext(source,context);await new Promise(resolve=>setImmediate(resolve));
+  assert.match(root.innerHTML,/Secure API unavailable/);
+  assert.equal(elements.get('#account-btn').hidden,true);
+  assert.equal(elements.get('#settings-btn').hidden,true);
+  assert.equal(typeof elements.get('#auth-retry').onclick,'function');
 });
