@@ -12,14 +12,16 @@ for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},
   const elements=new Map(),root={innerHTML:'',querySelectorAll:()=>[]};
   const document={hidden:false,querySelector(selector){if(selector==='#app')return root;if(!elements.has(selector))elements.set(selector,{setAttribute(){},close(){this.open=false},showModal(){this.open=true}});return elements.get(selector)},addEventListener(){}};
   const session={access_token:'user-session-token',user:{id:'user-a',email:'a@example.test'}};
-  let current=null,listener,signupArgs,recoveryArgs;
+  let current=null,listener,signupArgs,recoveryArgs,pending=true;
   const auth={onAuthStateChange(fn){listener=fn},async getSession(){return {data:{session:current}}},async signInWithPassword(args){assert.equal(args.email,'a@example.test');current=session;listener('SIGNED_IN',current);return {data:{session:current}}},async signOut(){current=null;listener('SIGNED_OUT',null);return {}},async signUp(args){signupArgs=args;return {data:{session:null}}},async resetPasswordForEmail(...args){recoveryArgs=args;return {}}};
   const calls=[];
   const fetch=async(url,opt={})=>{
     calls.push({url,opt});
     if(String(url).endsWith('/api/config'))return Response.json({enabled:true,url:'https://test.supabase.co',key:'sb_publishable_test'});
+    if(String(url).endsWith('/api/profile')&&pending)return Response.json({account:null,access:'pending'});
     if(String(url).endsWith('/api/profile'))return Response.json({account:{gameName:'Tester',tagLine:'EUW'},optimized:true,admin:true});
     if(String(url).endsWith('/api/challenges'))return Response.json({challenges:[]});
+    if(String(url).endsWith('/api/admin/approvals'))return Response.json({public:false,pending:[{owner_id:'test-id',email:'new@example.test',created_at:'2025-01-01',email_confirmed_at:'2025-01-01'}]});
     if(String(url).endsWith('/api/admin'))return Response.json({users:12,profiles:9,active:7,errors:0,daily:[],regions:[],recent_errors:[]});
     if(String(url).endsWith('versions.json'))return Response.json([]);
     throw new Error('Unexpected request');
@@ -33,9 +35,11 @@ for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},
   click('auth-signup');await submit({email:'a@example.test',password:'test-password'});assert.equal(signupArgs.options.emailRedirectTo,'https://'+site.hostname+site.pathname);assert.match(root.innerHTML,/Check your email/);
   click('auth-forgot');await submit({email:'a@example.test'});assert.equal(recoveryArgs[0],'a@example.test');assert.match(root.innerHTML,/check your email/i);
   click('auth-login');await submit({email:'a@example.test',password:'test-password',remember:'on'});await settle();
+  assert.match(root.innerHTML,/Awaiting approval/);assert.equal(elements.get('#account-btn').hidden,true);assert.ok(!calls.some(c=>c.url.endsWith('/api/challenges')));
+  pending=false;await click('access-refresh');await settle();
   assert.match(root.innerHTML,/Your journey awaits/);assert.equal(elements.get('#account-btn').textContent,'Tester#EUW');
   assert.ok(calls.filter(c=>c.url.endsWith('/api/profile')||c.url.endsWith('/api/challenges')).every(c=>c.opt.headers.Authorization==='Bearer user-session-token'));
-  elements.get('#settings-btn').onclick();elements.get('#profile-admin').onclick();await settle();assert.match(root.innerHTML,/Admin dashboard/);assert.match(root.innerHTML,/Registered users/);assert.match(root.innerHTML,/>12</);
+  elements.get('#settings-btn').onclick();elements.get('#profile-admin').onclick();await settle();assert.match(root.innerHTML,/Admin dashboard/);assert.match(root.innerHTML,/Registered users/);assert.match(root.innerHTML,/>12</);assert.match(root.innerHTML,/Account approvals/);assert.match(root.innerHTML,/new@example.test/);
   elements.get('#settings-btn').onclick();await elements.get('#profile-logout').onclick();await settle();
   assert.match(root.innerHTML,/Welcome back/);assert.equal(elements.get('#account-btn').hidden,true);
 });
@@ -65,3 +69,4 @@ test('hosted startup exposes the failing stage and hides legacy connection setti
   assert.equal(elements.get('#settings-btn').hidden,true);
   assert.equal(typeof elements.get('#auth-retry').onclick,'function');
 });
+
