@@ -24,6 +24,13 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
     async claimMatch(region,id,token){return rpc('odyssey_cache_claim',{p_region:region,p_match:id,p_token:token})},
     async finishMatch(region,id,token,participants){return rpc('odyssey_cache_finish',{p_region:region,p_match:id,p_token:token,p_participants:participants})},
     async releaseMatch(region,id,token){return rpc('odyssey_cache_release',{p_region:region,p_match:id,p_token:token})},
+    async approved(){if(!ownerId)return false;return (await request({owner_id:'eq.'+ownerId,select:'owner_id',limit:'1'},'GET',undefined,'odyssey_account_approvals')).length>0},
+    async registrations(){return request({select:'*',order:'created_at.desc',approved:'eq.false',limit:'200'},'GET',undefined,'odyssey_registrations')},
+    async approve(id){
+      const user=(await request({owner_id:'eq.'+id,limit:'1'},'GET',undefined,'odyssey_registrations'))[0];
+      if(!user?.email_confirmed_at)throw new HttpError(400,'Account must exist and confirm its email first.');
+      await request({on_conflict:'owner_id'},'POST',{owner_id:id},'odyssey_account_approvals','resolution=ignore-duplicates,return=minimal');
+    },
     async adminStats(){return rpc('odyssey_admin_stats')},
     async prune(){return rpc('odyssey_prune_optimization')},
     list:(detail=null)=>opt?rpc('odyssey_list_challenges',{p_owner:ownerId,p_detail:detail}):request({select:'*',order:'created_at.desc',limit:'100',...scope}),
@@ -43,3 +50,4 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
     async saveProfile(account){if(!ownerId)throw new HttpError(401,'Sign in first.');return (await request({on_conflict:'owner_id'},'POST',{owner_id:ownerId,account,linked_at:new Date().toISOString()},'odyssey_profiles','resolution=merge-duplicates,return=representation'))[0]},
   };
 }
+
