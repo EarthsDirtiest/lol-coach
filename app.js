@@ -7,7 +7,7 @@ let cloudLoading=false, optimizationActive=false, adminAllowed=false, adminLoadi
 const HOSTED_BACKEND=['riftodyssea.com','www.riftodyssea.com'].includes(location.hostname)?'https://api.riftodyssea.com':'https://lol-coach.rene-reuvekamp.workers.dev';
 const hosted=['earthsdirtiest.github.io','riftodyssea.com','www.riftodyssea.com'].includes(location.hostname);
 let authBooting=hosted, multiUser=false, authClient=null, authSession=null, authScreen='login', authError='', authNotice='', authEmail='', authBusy=false, authRecovery=false, authGeneration=0;
-let authInitError='', remember=true;
+let authInitError='', remember=true, accessState='checking', approvals=null, approvalBusy=false;
 let backend=Object.hasOwn(persisted,'backend')?persisted.backend:((location.hostname==='localhost'||location.hostname==='127.0.0.1')?'':(location.hostname.endsWith('.github.io')?null:location.origin));
 let accessToken=sessionStorage.getItem('odyssey.access')||'';
 let roster=Array.isArray(persisted.roster)?persisted.roster:[], patch=persisted.patch||'';
@@ -49,11 +49,16 @@ async function refreshCloud(){
   if(!cloud||cloudLoading)return;
   cloudLoading=true;const generation=authGeneration,requested=optimizationActive&&view==='challenge'?selected:null;
   try {
-    const [data,profile]=await Promise.all([getAPI('/api/challenges'+(requested?'?detail='+encodeURIComponent(requested):'')),multiUser&&(!optimizationActive||!account)?getAPI('/api/profile'):Promise.resolve(null)]);
+    const wasPending=accessState!=='approved';
+    const profile=multiUser&&(!optimizationActive||!account||accessState!=='approved')?await getAPI('/api/profile'):null;
+    if(generation!==authGeneration)return;
+    if(profile?.access==='pending'){accessState='pending';syncError='';return;}
+    if(multiUser)accessState='approved';
+    const data=await getAPI('/api/challenges'+(requested?'?detail='+encodeURIComponent(requested):''));
     if(!cloud||generation!==authGeneration)return;
     challenges=data.challenges;if(profile){account=profile.account;optimizationActive=Boolean(profile.optimized);adminAllowed=Boolean(profile.admin);}lastCloudRefresh=Date.now();
     if(!challenges.some(c=>c.id===selected)){selected=challenges[0]?.id||null;if(view==='challenge'&&!selected)view='home';}
-    syncError='';save();
+    syncError='';save();if(multiUser&&wasPending)loadRoster();
   }catch(e){if(generation===authGeneration)syncError=e.message;}
   finally{if(generation===authGeneration){cloudLoading=false;render();if(optimizationActive&&view==='challenge'&&current()&&!progressOf(current()).slots&&requested!==selected&&!syncError)refreshCloud();}}
 }
@@ -65,8 +70,8 @@ async function loadRoster(){
   }catch(e){rosterError=roster.length?'Using cached roster; could not check for a new patch.':'Unable to load champion roster. Check your connection.'}
   render();
 }
-function renderHeader(){const accountButton=$('#account-btn'),settings=$('#settings-btn');accountButton.textContent=account?account.gameName+'#'+account.tagLine:'Connect Riot account';accountButton.hidden=authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);settings.hidden=authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);if(multiUser){settings.textContent='Profile';settings.setAttribute?.('aria-label','Profile');settings.title='Your profile';}}
-function render(){renderHeader();if(authBooting||authInitError||multiUser&&(!authSession||authRecovery)){renderAuth();return}if(view==='admin'&&adminAllowed)renderAdmin();else if(view==='wizard')renderWizard();else if(view==='challenge'&&current())renderChallenge(current());else renderHome()}
+function renderHeader(){const accountButton=$('#account-btn'),settings=$('#settings-btn');accountButton.textContent=account?account.gameName+'#'+account.tagLine:'Connect Riot account';accountButton.hidden=multiUser&&accessState!=='approved'||authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);settings.hidden=multiUser&&accessState!=='approved'||authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);if(multiUser){settings.textContent='Profile';settings.setAttribute?.('aria-label','Profile');settings.title='Your profile';}}
+function render(){renderHeader();if(authBooting||authInitError||multiUser&&(!authSession||authRecovery)){renderAuth();return}if(multiUser&&accessState!=='approved'){renderAccess();return}if(view==='admin'&&adminAllowed)renderAdmin();else if(view==='wizard')renderWizard();else if(view==='challenge'&&current())renderChallenge(current());else renderHome()}
 function challengeCard(c){let p=progressOf(c),total=c.rosterCount||c.roster?.length||1;return '<button class="card history-card" data-open="'+esc(c.id)+'"><span class="pill '+(p.finished?'gold':'')+'">'+(p.finished?'Completed':'In progress')+'</span><h3 style="margin-top:12px">A–Z Challenge</h3><div class="small">'+esc(modeText(c.rules.mode))+' · '+esc(roleText(c.rules.roles))+'</div><div class="track"><span style="width:'+100*p.index/total+'%"></span></div><div class="row"><strong>'+p.index+' / '+total+'</strong><span class="small right">'+(p.current?esc(p.current.name):'Finished')+'</span></div></button>'}
 function renderHome(){app.innerHTML=`
   <div class="heading-row"><div><div class="eyebrow">Solo challenges</div><h1>Your journey awaits.</h1><p class="muted">Master the Rift, one champion at a time.</p></div><button class="primary" data-act="start">＋ Start challenge</button></div>
@@ -152,7 +157,7 @@ async function act(a){if(syncing&&view==='wizard')return;if(a==='start')startWiz
 const generation=authGeneration;let c;if(cloud){syncing=true;render();try{c=await getAPI('/api/challenges','POST',multiUser?{rules}:{rules,account:{name:account.gameName,tag:account.tagLine,region:account.region}})}finally{if(generation===authGeneration)syncing=false;}}else c=createChallenge({rules,roster,account,patch});if(generation!==authGeneration)return;challenges=[c,...challenges];selected=c.id;save();view='challenge';wizard=null;filter='';syncError='';syncMessage='';render();sync()}catch(e){toast(e.message);render()}}if(a==='delete'){const c=current();if(c&&confirm('Delete this challenge and all its saved progress?')){if(syncing||cloudLoading)return;const generation=authGeneration;if(cloud){syncing=true;try{await getAPI('/api/challenges/'+encodeURIComponent(c.id),'DELETE')}catch(e){toast(e.message);return}finally{if(generation===authGeneration)syncing=false;}}if(generation!==authGeneration)return;challenges=challenges.filter(x=>x.id!==c.id);selected=null;view='home';save();render()}}}
 function openDialog(html){$('#modal-body').innerHTML=html;if(!modal.open)modal.showModal();$('#close-modal').onclick=()=>modal.close()}
 function dialogHeading(title){return '<div class="modal-title"><h2>'+esc(title)+'</h2><button class="icon-btn" id="close-modal" aria-label="Close">✕</button></div>'}
-function accountDialog(){openDialog(dialogHeading('Riot account')+'<p class="muted" style="margin-top:12px">Link the Riot ID whose League matches will be checked. This public lookup does not verify account ownership.</p><form class="form" id="account-form"><label>Riot ID<input name="riotId" placeholder="GameName#TAG" value="'+esc(account?account.gameName+'#'+account.tagLine:'')+'" required maxlength="45"></label><label>Match region<select name="region">'+[['europe','Europe (EUW / EUNE / TR / RU)'],['americas','Americas'],['asia','Asia'],['sea','Southeast Asia / Oceania']].map(([id,label])=>'<option value="'+id+'" '+((account?.region||'europe')===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label><p class="error-text" id="form-error"></p><button class="primary" type="submit">Connect account</button></form>'+(multiUser?'':'<button class="ghost" id="connect-settings">Backend settings</button>'));if(!multiUser)$('#connect-settings').onclick=settingsDialog;$('#account-form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('button');const d=new FormData(form);const riotId=d.get('riotId').trim(),i=riotId.lastIndexOf('#');if(i<1||i===riotId.length-1){$('#form-error').textContent='Enter your full Riot ID including #TAG.';return}button.disabled=true;button.textContent='Connecting…';try{const generation=authGeneration;const q=new URLSearchParams({name:riotId.slice(0,i),tag:riotId.slice(i+1),region:d.get('region')});const linked=multiUser?(await getAPI('/api/profile','POST',Object.fromEntries(q))).account:await getAPI('/api/account?'+q);if(generation!==authGeneration)return;account=linked;save();modal.close();toast('Riot account connected');render()}catch(error){$('#form-error').textContent=error.message}finally{button.disabled=false;button.textContent='Connect account'}}}
+function accountDialog(){if(multiUser&&accessState!=='approved')return;openDialog(dialogHeading('Riot account')+'<p class="muted" style="margin-top:12px">Link the Riot ID whose League matches will be checked. This public lookup does not verify account ownership.</p><form class="form" id="account-form"><label>Riot ID<input name="riotId" placeholder="GameName#TAG" value="'+esc(account?account.gameName+'#'+account.tagLine:'')+'" required maxlength="45"></label><label>Match region<select name="region">'+[['europe','Europe (EUW / EUNE / TR / RU)'],['americas','Americas'],['asia','Asia'],['sea','Southeast Asia / Oceania']].map(([id,label])=>'<option value="'+id+'" '+((account?.region||'europe')===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label><p class="error-text" id="form-error"></p><button class="primary" type="submit">Connect account</button></form>'+(multiUser?'':'<button class="ghost" id="connect-settings">Backend settings</button>'));if(!multiUser)$('#connect-settings').onclick=settingsDialog;$('#account-form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('button');const d=new FormData(form);const riotId=d.get('riotId').trim(),i=riotId.lastIndexOf('#');if(i<1||i===riotId.length-1){$('#form-error').textContent='Enter your full Riot ID including #TAG.';return}button.disabled=true;button.textContent='Connecting…';try{const generation=authGeneration;const q=new URLSearchParams({name:riotId.slice(0,i),tag:riotId.slice(i+1),region:d.get('region')});const linked=multiUser?(await getAPI('/api/profile','POST',Object.fromEntries(q))).account:await getAPI('/api/account?'+q);if(generation!==authGeneration)return;account=linked;save();modal.close();toast('Riot account connected');render()}catch(error){$('#form-error').textContent=error.message}finally{button.disabled=false;button.textContent='Connect account'}}}
 function settingsDialog(){if(multiUser){profileDialog();return}openDialog(dialogHeading('Connection settings')+'<p class="muted" style="margin-top:12px">Use the secure backend supplied with Rift Odyssey. Your Riot API key belongs on that server, never in the browser or GitHub Pages.</p><form class="form" id="settings-form"><label>Backend URL<input name="url" type="url" placeholder="https://your-backend.example.com" value="'+esc(backend||'')+'"></label><label>Backend access token (if configured)<input name="access" type="password" value="'+esc(accessToken)+'" autocomplete="off"></label><label><input style="width:auto" name="cloud" type="checkbox" '+(cloud?'checked':'')+'> Use Cloudflare / Supabase cloud progress</label><p class="small">Enable for the Cloudflare Worker. Existing local challenges remain in this browser and are not uploaded. The access token is kept only for this browser session.</p><p id="form-error" class="error-text"></p><button class="primary" type="submit">Save connection</button></form>');$('#settings-form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,d=new FormData(form),url=String(d.get('url')).trim(),t=String(d.get('access')).trim(),nextCloud=d.has('cloud');if(syncing||cloudLoading){$('#form-error').textContent='Wait for the current sync to finish.';return}if(nextCloud&&(!url||t.length<32)){$('#form-error').textContent='Cloud progress needs the Worker HTTPS URL and personal access token (32+ characters).';return}const oldBackend=backend;if(url){try{const u=new URL(url);if(u.protocol!=='https:'&&!(u.protocol==='http:'&&['localhost','127.0.0.1'].includes(u.hostname)))throw Error();if(u.pathname!=='/'||u.search||u.hash||u.username||u.password)throw Error();backend=u.origin}catch{$('#form-error').textContent='Use an HTTPS backend origin (or localhost).';return}}else backend=['localhost','127.0.0.1'].includes(location.hostname)?'':null;if(nextCloud!==cloud||nextCloud&&oldBackend!==backend){if(!cloud)localChallenges=challenges;cloud=nextCloud;challenges=cloud?[]:localChallenges;selected=cloud?null:persisted.selected||null;view='home';syncError='';syncMessage='';}accessToken=t;sessionStorage.setItem('odyssey.access',t);save();modal.close();toast('Connection settings saved');render();if(cloud)refreshCloud()}}
 async function sync(){const c=current();if(!c||syncing||cloudLoading)return;
  if(cloud){const generation=authGeneration;syncing=true;syncError='';syncMessage='';render();try{const updated=await getAPI('/api/challenges/'+encodeURIComponent(c.id)+'/sync','POST');if(generation!==authGeneration)return;challenges=challenges.map(x=>x.id===updated.id?updated:x);syncError=updated.syncError||'';syncMessage=updated.syncPending?'Match history is syncing in batches.':optimizationActive&&updated.lastAttempt===c.lastAttempt?'Sync cooldown is active. Next automatic check: '+date(updated.nextSync):'Cloud progress updated.';if(progressOf(updated).index>progressOf(c).index)toast('Champion completed!');save();}catch(e){if(generation===authGeneration)syncError=e.message;}finally{if(generation===authGeneration){syncing=false;render();}}return;}
@@ -196,16 +201,24 @@ function renderAuth(){
     finally{authBusy=false;render();}
   };
 }
+function renderAccess(){
+  const pending=accessState==='pending';
+  app.innerHTML='<section class="card auth-card"><h2>'+(pending?'Awaiting approval':cloudLoading?'Checking account…':'Account access')+'</h2><p class="muted">'+(pending?'Your email is verified. An administrator needs to approve your Rift Odyssea account before you can connect a Riot ID or start a challenge.':esc(syncError||'Checking your account access.'))+'</p><div class="form"><button class="primary" id="access-refresh" '+(cloudLoading?'disabled':'')+'>'+(cloudLoading?'Checking…':'Check approval status')+'</button><button class="ghost" id="access-logout">Sign out</button></div></section>';
+  $('#access-refresh').onclick=refreshCloud;
+  $('#access-logout').onclick=async()=>{try{const {error}=await authClient.auth.signOut({scope:'local'});if(error)throw error;await applySession(null)}catch(e){toast(e.message)}};
+}
 function profileDialog(){
   openDialog(dialogHeading('Your profile')+'<p class="muted">'+esc(authSession?.user?.email||'')+'</p><div class="form"><p class="small">Linked Riot ID: '+esc(account?account.gameName+'#'+account.tagLine:'Not linked')+'</p><button class="ghost" id="profile-link">Link / change Riot account</button>'+(adminAllowed?'<button class="ghost" id="profile-admin">Admin dashboard</button>':'')+'<button class="primary" id="profile-logout">Sign out</button></div>');
   $('#profile-link').onclick=accountDialog;
-  if(adminAllowed)$('#profile-admin').onclick=()=>{modal.close();view='admin';adminData=null;adminError='';render();loadAdmin()};
+  if(adminAllowed)$('#profile-admin').onclick=()=>{modal.close();view='admin';adminData=null;approvals=null;adminError='';render();loadAdmin()};
   $('#profile-logout').onclick=async()=>{if(syncing||cloudLoading){toast('Wait for the current request to finish.');return}try{const {error}=await authClient.auth.signOut({scope:'local'});if(error)throw error;modal.close();await applySession(null);}catch(e){toast(e.message)}};
 }
 async function loadAdmin(){
   if(!adminAllowed||adminLoading)return;
   const generation=authGeneration;adminLoading=true;adminError='';render();
-  try{const data=await getAPI('/api/admin');if(generation===authGeneration)adminData=data;}
+  try{const data=await getAPI('/api/admin');if(generation===authGeneration)adminData=data;
+    const queue=await getAPI('/api/admin/approvals');if(generation===authGeneration)approvals=queue;
+  }
   catch(e){if(generation===authGeneration)adminError=e.message;}
   finally{if(generation===authGeneration){adminLoading=false;render();}}
 }
@@ -214,24 +227,34 @@ function renderAdmin(){
   const d=adminData,today=new Date().toISOString().slice(0,10),counts={requests:0,denied:0,upstream_429:0,cache_hits:0};
   for(const row of d?.daily||[])if(row.day===today)for(const key of Object.keys(counts))counts[key]+=Number(row[key]||0);
   const cards=[['Registered users',d?.users],['Linked profiles',d?.profiles],['Active challenges',d?.active],['Due for sync',d?.due],['Stored matches',d?.matches],['Cached matches',d?.cached],['Riot requests today',counts.requests],['Cache hits today',counts.cache_hits],['Budget denials today',counts.denied],['Riot 429s today',counts.upstream_429],['Sync errors',d?.errors]];
+  const queue=approvals?.pending||[];
+  const approvalPanel=approvals?'<section class="section"><h2>Account approvals</h2><p class="muted">'+(approvals.public?'Public access is enabled. Approval is not required.':'New accounts require your approval before using Riot features.')+'</p><div class="card tablewrap"><table class="activity"><thead><tr><th>Email</th><th>Registered</th><th>Status</th><th>Action</th></tr></thead><tbody>'+(queue.length?queue.map(u=>'<tr><td>'+esc(u.email)+'</td><td>'+esc(date(u.created_at))+'</td><td>'+(u.email_confirmed_at?'Verified':'Email not verified')+'</td><td><button class="ghost" data-approve="'+esc(u.owner_id)+'" '+(!u.email_confirmed_at||approvalBusy?'disabled':'')+'>Approve</button></td></tr>').join(''):'<tr><td colspan="4">No pending accounts.</td></tr>')+'</tbody></table></div></section>':'';
   app.innerHTML=`<div class="heading-row"><div><button class="ghost" data-act="home">← My challenges</button><h1>Admin dashboard</h1><p class="muted">Backend health · UTC daily totals</p></div><button class="ghost" data-act="admin-refresh" ${adminLoading?'disabled':''}>${adminLoading?'Refreshing…':'Refresh metrics'}</button></div>
   ${adminError?'<div class="notice error">'+esc(adminError)+'</div>':''}
+  ${approvalPanel}
   ${!d?'<div class="notice">'+(adminLoading?'Loading dashboard…':'No dashboard data yet.')+'</div>':'<div class="admin-grid">'+cards.map(([label,value])=>'<article class="card admin-stat"><span class="muted">'+esc(label)+'</span><strong>'+esc(Number(value||0).toLocaleString())+'</strong></article>').join('')+'</div>'+
   '<section class="section"><h2>Regional API budget</h2><div class="card tablewrap"><table class="activity"><thead><tr><th>Region</th><th>Requests / 2 min</th><th>Status</th></tr></thead><tbody>'+((d.regions||[]).length?d.regions.map(r=>'<tr><td>'+esc(r.region)+'</td><td>'+esc(r.requests_2m)+' / 90</td><td>'+esc(r.blocked_until?'Blocked until '+date(r.blocked_until):'Available')+'</td></tr>').join(''):'<tr><td colspan="3">No API requests yet.</td></tr>')+'</tbody></table></div></section>'+
   '<section class="section"><h2>API activity · last 7 days</h2><div class="card tablewrap"><table class="activity"><thead><tr><th>UTC date</th><th>Region</th><th>Requests</th><th>Cache hits</th><th>Budget denials</th><th>Riot 429s</th></tr></thead><tbody>'+((d.daily||[]).length?d.daily.map(r=>'<tr>'+[r.day,r.region,r.requests,r.cache_hits,r.denied,r.upstream_429].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join(''):'<tr><td colspan="6">No metrics yet.</td></tr>')+'</tbody></table></div></section>'+
   '<section class="section"><h2>Recent sync errors</h2><div class="card tablewrap"><table class="activity"><thead><tr><th>Challenge</th><th>Error</th><th>Last attempt</th><th>Next retry</th></tr></thead><tbody>'+((d.recent_errors||[]).length?d.recent_errors.map(r=>'<tr><td>'+esc(String(r.id).slice(0,8))+'</td><td>'+esc(r.sync_error)+'</td><td>'+esc(r.last_attempt?date(r.last_attempt):'—')+'</td><td>'+esc(date(r.next_sync))+'</td></tr>').join(''):'<tr><td colspan="4">No sync errors.</td></tr>')+'</tbody></table></div></section>'}`;bind();
+  app.querySelectorAll('[data-approve]').forEach(button=>button.onclick=async()=>{
+    if(approvalBusy||!adminAllowed)return;
+    const generation=authGeneration,id=button.dataset.approve;approvalBusy=true;adminError='';render();
+    try{await getAPI('/api/admin/approvals','POST',{id});if(generation===authGeneration){approvals={...approvals,pending:approvals.pending.filter(u=>u.owner_id!==id)};toast('Account approved');}}
+    catch(e){if(generation===authGeneration)adminError=e.message;}
+    finally{if(generation===authGeneration){approvalBusy=false;render();}}
+  });
 }
 async function applySession(session){
   const previous=authSession?.user?.id;authSession=session;
   if(previous===session?.user?.id){if(authRecovery||!session)render();return;}
   const generation=++authGeneration;if(modal.open)modal.close();
-  challenges=[];account=null;selected=null;view='home';wizard=null;syncError='';syncMessage='';cloudLoading=false;syncing=false;optimizationActive=false;adminAllowed=false;adminData=null;adminError='';adminLoading=false;lastCloudRefresh=0;
+  challenges=[];account=null;selected=null;view='home';wizard=null;syncError='';syncMessage='';cloudLoading=false;syncing=false;optimizationActive=false;adminAllowed=false;adminData=null;adminError='';adminLoading=false;lastCloudRefresh=0;accessState='checking';approvals=null;approvalBusy=false;
   render();
   if(!session||authRecovery)return;
   cloudLoading=true;render();
-  try{const [profile,data]=await Promise.all([getAPI('/api/profile'),getAPI('/api/challenges')]);if(generation!==authGeneration)return;account=profile.account;optimizationActive=Boolean(profile.optimized);adminAllowed=Boolean(profile.admin);challenges=data.challenges;lastCloudRefresh=Date.now();}
+  try{const profile=await getAPI('/api/profile');if(generation!==authGeneration)return;if(profile.access==='pending'){accessState='pending';return;}accessState='approved';account=profile.account;optimizationActive=Boolean(profile.optimized);adminAllowed=Boolean(profile.admin);const data=await getAPI('/api/challenges');if(generation!==authGeneration)return;challenges=data.challenges;lastCloudRefresh=Date.now();}
   catch(e){if(generation===authGeneration)syncError=e.message;}
-  finally{if(generation===authGeneration){cloudLoading=false;render();loadRoster();}}
+  finally{if(generation===authGeneration){cloudLoading=false;render();if(accessState==='approved')loadRoster();}}
 }
 async function boot(){
   authInitError='';authBooting=hosted;render();
@@ -264,6 +287,7 @@ async function boot(){
 $('#account-btn').onclick=accountDialog;$('#settings-btn').onclick=settingsDialog;$('.brand').onclick=e=>{e.preventDefault();if(!authBusy){view='home';render()}};
 boot();setInterval(()=>{if(document.hidden||syncing||authBooting||authInitError||multiUser&&(!authSession||authRecovery))return;if(cloud){if(view!=='admin'&&view!=='wizard'&&(!optimizationActive||Date.now()-lastCloudRefresh>=(view==='challenge'?120000:300000)))refreshCloud();}else if(view==='challenge'&&current()&&(!current().lastSync||Date.now()-current().lastSync>120000))sync()},60000);
 document.addEventListener('visibilitychange',()=>{if(document.hidden||syncing||authBooting||authInitError||multiUser&&(!authSession||authRecovery))return;if(cloud){if(view!=='admin'&&view!=='wizard')refreshCloud();}else if(view==='challenge'&&current()&&(!current().lastSync||Date.now()-current().lastSync>120000))sync()});
+
 
 
 
