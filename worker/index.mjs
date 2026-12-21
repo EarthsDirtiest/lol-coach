@@ -3,7 +3,7 @@ import {HttpError,riotClient} from './riot.mjs';
 import {supabaseStore} from './store.mjs';
 import {publicChallenge,syncRow} from './sync.mjs';
 
-import {authEnabled,publicAuthConfig,verifyUser,uuid} from './auth.mjs';
+import {authEnabled,publicAuthConfig,verifyUser,uuid,emailAllowed} from './auth.mjs';
 import {optimized,isAdmin} from './optimization.mjs';
 async function authorized(request,env){
   const key=env.API_ACCESS_TOKEN||'';
@@ -38,17 +38,31 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
         const url=new URL(request.url),path=url.pathname,method=request.method;
         if(path==='/api/config'&&method==='GET')return json(publicAuthConfig(env));
         const multi=authEnabled(env);
-        let ownerId=null;
-        if(multi)ownerId=await verifyUser(request,env,fetcher);else await authorized(request,env);
+        let ownerId=null,user=null;
+        if(multi){user=await verifyUser(request,env,fetcher);ownerId=user.id;}else await authorized(request,env);
         const opt=optimized(env),preStore=opt?storeFactory(env,fetcher,ownerId):null;
-        const riot=riotFactory(env,fetcher,opt?preStore:null);
-        if(!multi&&path==='/api/account'&&method==='GET')return json(await riot.account({name:url.searchParams.get('name'),tag:url.searchParams.get('tag'),region:url.searchParams.get('region')}));
+        const admin=multi&&isAdmin(env,ownerId);
+        if(!multi&&path==='/api/account'&&method==='GET')return json(await riotFactory(env,fetcher,opt?preStore:null).account({name:url.searchParams.get('name'),tag:url.searchParams.get('tag'),region:url.searchParams.get('region')}));
         const store=preStore||storeFactory(env,fetcher,ownerId);
+        if(multi&&env.AUTH_ALLOW_PUBLIC!=='true'&&!admin&&!emailAllowed(env,user.email)&&!await store.approved()){
+          if(path==='/api/profile'&&method==='GET')return json({account:null,access:'pending'});
+          throw new HttpError(403,'Your Rift Odyssea account is awaiting administrator approval.');
+        }
+        if(path==='/api/admin/approvals'){
+          if(!admin)throw new HttpError(403,'Administrator access required.');
+          if(method==='GET')return json({public:env.AUTH_ALLOW_PUBLIC==='true',pending:(await store.registrations()).filter(u=>!isAdmin(env,u.owner_id)&&!emailAllowed(env,u.email))});
+          if(method==='POST'){
+            const input=await body(request);
+            if(!uuid.test(input?.id||''))throw new HttpError(400,'Invalid account ID.');
+            await store.approve(input.id);return json({approved:true});
+          }
+        }
+        const riot=riotFactory(env,fetcher,opt?preStore:null);
         if(path==='/api/admin'&&method==='GET'){
           if(!opt||!isAdmin(env,ownerId))throw new HttpError(403,'Administrator access required.');
           return json(await store.adminStats());
         }
-        if(multi&&path==='/api/profile'&&method==='GET')return json({account:(await store.profile())?.account||null,...(opt?{admin:isAdmin(env,ownerId),optimized:true}:{})});
+        if(multi&&path==='/api/profile'&&method==='GET')return json({account:(await store.profile())?.account||null,...(opt?{admin,optimized:true}:admin?{admin:true}:{})});
         if(multi&&path==='/api/profile'&&method==='POST'){
           const previous=await store.profile();
           if(previous?.linked_at&&clock()-Date.parse(previous.linked_at)<60000)throw new HttpError(429,'Wait one minute before changing your linked Riot account.');
@@ -109,3 +123,4 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
   };
 }
 export default makeWorker();
+
