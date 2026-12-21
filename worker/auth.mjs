@@ -21,8 +21,7 @@ export async function verifyUser(request,env,fetcher){
   if(!response.ok)throw new HttpError(503,'Sign-in verification is temporarily unavailable.');
   const user=await response.json();
   if(!uuid.test(user.id||'')||user.role!=='authenticated'||!user.email_confirmed_at)throw new HttpError(401,'Please confirm your email and sign in.');
-  const allowed=(env.AUTH_ALLOWED_EMAILS||'').split(',').map(email=>email.trim().toLowerCase()).filter(Boolean);
-  if(env.AUTH_ALLOW_PUBLIC!=='true'&&!allowed.includes(String(user.email||'').toLowerCase()))
-    throw new HttpError(403,'This account is not part of the private test group yet.');
-  return user.id;
+  return {id:user.id,email:String(user.email||'').trim().toLowerCase()};
 }
+export const allowedEmails=env=>(env.AUTH_ALLOWED_EMAILS||'').split(',').map(email=>email.trim().toLowerCase()).filter(Boolean);
+export const emailAllowed=(env,email)=>allowedEmails(env).includes(String(email||'').trim().toLowerCase());
