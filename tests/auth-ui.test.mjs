@@ -39,7 +39,7 @@ for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},
   pending=false;await click('access-refresh');await settle();
   assert.match(root.innerHTML,/Your journey awaits/);assert.equal(elements.get('#account-btn').textContent,'Tester#EUW');
   assert.ok(calls.filter(c=>c.url.endsWith('/api/profile')||c.url.endsWith('/api/challenges')).every(c=>c.opt.headers.Authorization==='Bearer user-session-token'));
-  elements.get('#settings-btn').onclick();elements.get('#profile-admin').onclick();await settle();assert.match(root.innerHTML,/Admin dashboard/);assert.match(root.innerHTML,/Registered users/);assert.match(root.innerHTML,/>12</);assert.match(root.innerHTML,/Account approvals/);assert.match(root.innerHTML,/new@example.test/);
+  elements.get('#settings-btn').onclick();elements.get('#profile-admin').onclick();await settle();assert.match(root.innerHTML,/Admin dashboard/);assert.match(root.innerHTML,/Registered users/);assert.match(root.innerHTML,/>12</);assert.match(root.innerHTML,/Account approvals/);assert.match(root.innerHTML,/new@example.test/);assert.match(root.innerHTML,/Email verified · Awaiting approval/);assert.match(root.innerHTML,/data-approve="test-id"[^>]*>Approve account/);assert.match(root.innerHTML,/class="card approval-card"/);
   elements.get('#settings-btn').onclick();await elements.get('#profile-logout').onclick();await settle();
   assert.match(root.innerHTML,/Welcome back/);assert.equal(elements.get('#account-btn').hidden,true);
 });
