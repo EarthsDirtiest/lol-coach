@@ -36,7 +36,7 @@ test('restart preserves rules, ordered champion pool and account without copying
 test('preferences reject invalid roles, ownership and preset rules; preserve manual tags and settings',()=>{
  const p=validatePreferences({mode:'draft',role:'TOP',champions:{266:{ownership:'owned',disabled:true,roles:['TOP','TOP']}},presets:[{name:'Draft',rules,pool:{respectDisabled:true}}]});
  assert.deepEqual(p.champions[266],{ownership:'owned',disabled:true,roles:['TOP']});assert.equal(p.presets[0].pool.respectDisabled,true);
- assert.throws(()=>validatePreferences({role:'bad'}));assert.throws(()=>validatePreferences({champions:{266:{ownership:'bad',disabled:false,roles:[]}}}));assert.throws(()=>validatePreferences({presets:[{name:'x',rules:{...rules,target:99}}]}));
+ assert.equal(validatePreferences({role:'NONE'}).role,'NONE');assert.equal(validatePreferences({role:'ALL'}).role,'ALL');assert.throws(()=>validatePreferences({role:'bad'}));assert.throws(()=>validatePreferences({champions:{266:{ownership:'bad',disabled:false,roles:[]}}}));assert.throws(()=>validatePreferences({presets:[{name:'x',rules:{...rules,target:99}}]}));
 });
 test('paused challenges do not make automated/manual Riot requests',async()=>{
  const c=changeChallenge(base(),{action:'pause'},5000),row={challenge:c,active:false,id:c.id};const result=await syncRow({}, {}, row,6000,{manual:true});assert.equal(result,row);
@@ -59,6 +59,14 @@ test('management and preferences endpoints scope writes to the verified user; re
  const paused=await(await req(path,'a','POST',{action:'pause'})).json();assert.equal(paused.status,'paused');assert.equal(rows.get(c.id).active,false);
  const resumed=await(await req(path,'a','POST',{action:'resume'})).json();assert.equal(resumed.status,'active');assert.equal(rows.get(c.id).active,true);
  const restart=await req(path,'a','POST',{action:'restart'});assert.equal(restart.status,201);const next=await restart.json();assert.equal(next.progress.skipped,0);assert.equal(next.progress.current.key,103);assert.equal(rows.size,2);
+});
+test('authenticated preference API saves and returns None and All without changing other accounts',async()=>{
+ const {req}=fixture();
+ for(const role of ['NONE','ALL']){
+  assert.equal((await req('/api/preferences','a','POST',{role,mode:'draft'})).status,200);
+  const loaded=await(await req('/api/preferences','a')).json();assert.equal(loaded.preferences.role,role);assert.equal(loaded.setupRequired,false);
+  assert.equal((await(await req('/api/preferences','b')).json()).setupRequired,true);
+ }
 });
 test('bug reports validate message and only administrators can read them',async()=>{
  const{req}=fixture();assert.equal((await req('/api/bug-reports','b','POST',{message:'x'})).status,400);assert.equal((await req('/api/bug-reports','b','POST',{message:'Test bug report'})).status,201);assert.equal((await req('/api/admin/bug-reports','b')).status,403);assert.equal((await(await req('/api/admin/bug-reports','a')).json()).reports.length,1);

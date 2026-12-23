@@ -14,7 +14,7 @@ function appHarness(source,preferences){
   const elements=new Map();
   const dialog={open:false,showModal(){this.open=true},close(){this.open=false}};
   const champGrid={scrollTop:0,tiles:[],html:'',get innerHTML(){return this.html},set innerHTML(markup){this.html=markup;this.tiles=Array.from(markup.matchAll(/<button[^>]*data-pref-key="(\d+)"[^>]*aria-pressed="(true|false)"/g),([_,key,pressed])=>({dataset:{prefKey:key},pressed:pressed==='true',focus(){},click(){this.onclick?.()}}))},querySelectorAll(){return this.tiles}};
-  elements.set('#modal',dialog);elements.set('#champ-pref-list',champGrid);
+  elements.set('#modal',dialog);elements.set('#modal-body',{querySelectorAll(){return []}});elements.set('#champ-pref-list',champGrid);
   let html='',buttons=[];
   const root={
     get innerHTML(){return html},
@@ -106,6 +106,29 @@ test('first-time setup requires both choices, persists them, and preselects new 
  await h.choose('draft');assert.doesNotMatch(h.root.innerHTML,/id="finish-setup" disabled/);
  await h.element('#finish-setup').onclick();assert.match(h.root.innerHTML,/Your journey awaits/);
  assert.equal(h.run('savedPrefs.role'),'TOP');assert.equal(h.run('savedPrefs.mode'),'draft');await h.act('start');assert.equal(h.run('wizard.roles[0]'),'TOP');assert.equal(h.run('wizard.mode'),'draft');
+});
+test('setup None and All are persisted and translate into distinct challenge role defaults',async()=>{
+ const source=await readFile(new URL('../app.js',import.meta.url),'utf8');
+ for(const role of ['NONE','ALL']){
+  const h=appHarness(source);await new Promise(resolve=>setImmediate(resolve));
+  h.run(`multiUser=true;authSession={user:{id:'test'}};accessState='approved';qolReady=true;setupRequired=true;account=null;let savedPrefs;getAPI=async(path,method,payload)=>{if(path==='/api/preferences'&&method==='POST'){savedPrefs=payload;return {preferences:payload}}throw Error('Unexpected request');};render();`);
+  assert.match(h.root.innerHTML,/data-choice="NONE"/);assert.match(h.root.innerHTML,/data-choice="ALL"/);
+  await h.choose(role);await h.choose('both');assert.doesNotMatch(h.root.innerHTML,/id="finish-setup" disabled/);
+  await h.element('#finish-setup').onclick();assert.equal(h.run('savedPrefs.role'),role);assert.equal(h.run('account'),null);
+  h.run('preferencesDialog()');assert.match(h.element('#modal-body').innerHTML,new RegExp('value="'+role+'" selected'));h.element('#modal').close();
+  await h.act('start');assert.equal(h.run('wizard.roles.length'),role==='NONE'?0:5);
+  await h.choose('solo');await h.act('next');await h.choose('az');await h.act('next');assert.equal(h.button('act','next').disabled,role==='NONE');
+  if(role==='NONE'){await h.choose('role:TOP');assert.equal(h.button('act','next').disabled,false);}
+ }
+});
+test('setup links Riot account through the original verified server flow and retains selections',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));await new Promise(resolve=>setImmediate(resolve));
+ h.run(`multiUser=true;authSession={user:{id:'test'}};accessState='approved';qolReady=true;setupRequired=true;account=null;let fail=true,linkedPayload;getAPI=async(path,method,payload)=>{if(path==='/api/profile'&&method==='POST'){linkedPayload=payload;if(fail)throw Error('Riot ID not found');return {account:{gameName:'RiotPlayer',tagLine:'EUW',region:'europe',puuid:'test'},outcome:'linked'}}if(path==='/api/preferences'&&method==='POST')return {preferences:payload};throw Error('Unexpected request');};globalFormData();function globalFormData(){globalThis.FormData=class{get(k){return {riotId:'RiotPlayer#EUW',region:'europe'}[k]}has(){return false}}};render();`);
+ await h.choose('ALL');await h.choose('draft');h.element('#setup-link').onclick();assert.match(h.element('#modal-body').innerHTML,/name="riotId"/);
+ const submit=h.element('#account-form').onsubmit,event={preventDefault(){},currentTarget:{querySelector(){return {disabled:false,textContent:''}}}};
+ await submit(event);assert.equal(h.element('#form-error').textContent,'Riot ID not found');assert.equal(h.run('account'),null);assert.equal(h.run('setupRole'),'ALL');
+ h.run('fail=false');await submit(event);assert.equal(h.run('linkedPayload.name'),'RiotPlayer');assert.equal(h.run('linkedPayload.region'),'europe');assert.equal(h.run('account.gameName'),'RiotPlayer');assert.equal(h.element('#modal').open,false);assert.match(h.root.innerHTML,/Riot account linked/);assert.match(h.root.innerHTML,/RiotPlayer#EUW/);assert.equal(h.run('setupRole'),'ALL');assert.equal(h.run('setupMode'),'draft');
+ await h.element('#finish-setup').onclick();assert.match(h.root.innerHTML,/Your journey awaits/);assert.equal(h.run('preferences.role'),'ALL');
 });
 test('unlink confirmation warns of permanent deletion on switch and clears challenge views only after success',async()=>{
  const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));

@@ -3,6 +3,13 @@ export const ROLES = [
   { id: 'MIDDLE', label: 'Mid' }, { id: 'BOTTOM', label: 'ADC' },
   { id: 'UTILITY', label: 'Support' }
 ];
+// These preferences are not match roles. None asks the player to choose for
+// each challenge; All selects the five real roles without expanding validation.
+export const PREFERRED_ROLES = [
+  {id:'NONE',label:'None',description:'Choose each challenge'},
+  ...ROLES,
+  {id:'ALL',label:'All',description:'Select every role'}
+];
 export const MODES = [
   { id: 'ranked', label: 'Ranked', description: 'Solo/Duo and Flex', queues: [420,440] },
   { id: 'draft', label: 'Draft Pick', description: 'Normal draft games', queues: [400] },
@@ -109,7 +116,7 @@ export function evaluateBingo(challenge){
 export function validatePreferences(input={}){
   if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid preferences.');
   const mode=input.mode??'ranked',role=input.role??'JUNGLE';
-  if(!MODES.some(m=>m.id===mode)||!ROLES.some(r=>r.id===role))throw Error('Invalid default mode or role.');
+  if(!MODES.some(m=>m.id===mode)||!PREFERRED_ROLES.some(r=>r.id===role))throw Error('Invalid default mode or role.');
   const champions={};
   if(input.champions!==undefined){
     if(!input.champions||typeof input.champions!=='object'||Array.isArray(input.champions)||Object.keys(input.champions).length>300)throw Error('Invalid champion preferences.');

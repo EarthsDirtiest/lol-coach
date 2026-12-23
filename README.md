@@ -147,7 +147,7 @@ Apply `supabase/multiplayer.sql` once, then deploy the updated Cloudflare Worker
 
 Apply `supabase/riot-account-lifecycle.sql` after the multiplayer migration before deploying. It adds server-only account archives without deleting existing data. The authenticated profile API uses transaction-scoped RPCs: unlink hides all runs and disables sync, linking the original PUUID restores saved history and resumes previously active runs, and only an explicitly confirmed successful different-PUUID link removes that owner's old challenges and match rows. Another user's progress is never deleted. Waiting lobbies require the reconnected member to ready up again; when switching accounts, remaining players keep their runs and the host role transfers if needed. The same account can be restored regardless of a Riot display-name change. If another Rift Odyssea user has since claimed that Riot account, its uniqueness constraint must be satisfied before restoring.
 
-After verified email and access approval, accounts without saved preferences choose a default role and queue. New challenges preselect these settings, which remain editable in Profile → Preferences and presets. Existing saved preferences are preserved.
+After verified email and access approval, accounts without saved preferences choose a default role and queue. New challenges preselect these settings, which remain editable in Profile → Preferences and presets. None leaves the challenge role selection empty for the player to choose; All preselects the five supported roles. Players can link their Riot ID directly from first-time setup or finish setup and link later. Existing saved preferences are preserved.
 
 ### Champion Bingo
 
