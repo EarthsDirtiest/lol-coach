@@ -1,4 +1,4 @@
-import {evaluate,mergeMatches} from '../engine.js';
+import {evaluate,mergeMatches,stateOf} from '../engine.js';
 import {HttpError} from './riot.mjs';
 import {compactProgress,delayForIdle} from './optimization.mjs';
 const OVERLAP=48*3600, BATCH=8;
@@ -13,7 +13,7 @@ export function publicChallenge(row,opt=false,summary=false) {
 // A compare-and-swap lease claims the row before network calls; crashed invocations retry after expiry.
 export async function syncRow(store,riot,row,now=Date.now(),{manual=false,opt=Boolean(store.optimization)}={}) {
   const early=opt&&manual&&!row.sync_error&&(!row.last_attempt||now-Date.parse(row.last_attempt)>=180000);
-  if(!row.active||(Date.parse(row.next_sync)>now&&!early))return row;
+  if(stateOf(row.challenge)!=='active'||!row.active||(Date.parse(row.next_sync)>now&&!early))return row;
   let locked=await store.update(row,{next_sync:iso(now+180000),...(opt?{last_attempt:iso(now)}:{})});
   if(!locked)return await store.get(row.id);
   // Optimized rows have metadata only; preserve the revision-checked, hydrated history.

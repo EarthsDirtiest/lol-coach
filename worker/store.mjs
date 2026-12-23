@@ -13,6 +13,7 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
     const headers={apikey:key,'Content-Type':'application/json',Prefer:prefer};
     if(key.startsWith('eyJ'))headers.Authorization='Bearer '+key;
     let r;try{r=await fetcher(base+'/rest/v1/'+target+'?'+new URLSearchParams(query),{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000),redirect:'manual'});}catch(e){console.error('Supabase outbound request failed', {type:e?.name||'Error'});throw new HttpError(502,'Could not reach Supabase from the Worker.');}
+    if(r.status===409&&target==='odyssey_profiles')throw new HttpError(409,'This Riot account is already linked. Each Rift Odyssea account can link only one Riot account.');
     if(!r.ok)throw new HttpError(502,'Challenge database unavailable.');
     const text=await r.text();return text?JSON.parse(text):null;
   }
@@ -46,6 +47,11 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
     },
     async remove(id){return (await request({id:'eq.'+id,...scope},'DELETE')).length>0},
     async due(now){const row=(await request({active:'eq.true',next_sync:'lte.'+new Date(now).toISOString(),order:'next_sync.asc',limit:'1',...(opt?{select:'id'}:{})}))[0];return row?(opt?rpc('odyssey_hydrate_challenge',{p_id:row.id,p_owner:null}):row):null},
+    async preferences(){return (await request({...scope,limit:'1'},'GET',undefined,'odyssey_preferences'))[0]?.preferences||null},
+    async savePreferences(preferences){await request({on_conflict:'owner_id'},'POST',{owner_id:ownerId,preferences},'odyssey_preferences','resolution=merge-duplicates,return=minimal')},
+    async recentReports(now){return (await request({...scope,created_at:'gte.'+new Date(now-3600000).toISOString(),select:'id',limit:'5'},'GET',undefined,'odyssey_bug_reports')).length},
+    async reportBug(message){return (await request({},'POST',{owner_id:ownerId,message},'odyssey_bug_reports'))[0].id},
+    async bugReports(){return request({select:'id,message,created_at',order:'created_at.desc',limit:'100'},'GET',undefined,'odyssey_bug_reports')},
     async profile(){if(!ownerId)throw new HttpError(401,'Sign in first.');return (await request({owner_id:'eq.'+ownerId,limit:'1'},'GET',undefined,'odyssey_profiles'))[0]||null},
     async saveProfile(account){if(!ownerId)throw new HttpError(401,'Sign in first.');return (await request({on_conflict:'owner_id'},'POST',{owner_id:ownerId,account,linked_at:new Date().toISOString()},'odyssey_profiles','resolution=merge-duplicates,return=representation'))[0]},
   };

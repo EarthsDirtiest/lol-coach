@@ -1,4 +1,4 @@
-import {createChallenge,validateRules} from '../engine.js';
+import {createChallenge,validateRules,validatePreferences,changeChallenge,restartChallenge,evaluate,stateOf} from '../engine.js';
 import {HttpError,riotClient} from './riot.mjs';
 import {supabaseStore} from './store.mjs';
 import {publicChallenge,syncRow} from './sync.mjs';
@@ -17,7 +17,7 @@ async function authorized(request,env){
 async function body(request){
   if(!(request.headers.get('content-type')||'').startsWith('application/json'))throw new HttpError(415,'Expected JSON.');
   const reader=request.body?.getReader();if(!reader)throw new HttpError(400,'Expected JSON body.');
-  let size=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>4096){await reader.cancel();throw new HttpError(413,'Request too large.')}parts.push(value)}
+  let size=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>65536){await reader.cancel();throw new HttpError(413,'Request too large.')}parts.push(value)}
   try{return JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()))}catch{throw new HttpError(400,'Invalid JSON.')}
 }
 export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFactory=supabaseStore,riotFactory=riotClient,clock=Date.now}={}){
@@ -63,10 +63,28 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           return json(await store.adminStats());
         }
         if(multi&&path==='/api/profile'&&method==='GET')return json({account:(await store.profile())?.account||null,...(opt?{admin,optimized:true}:admin?{admin:true}:{})});
+        if(multi&&path==='/api/preferences'){
+          if(method==='GET')return json({preferences:validatePreferences((await store.preferences())||{})});
+          if(method==='POST'){
+            let preferences;try{preferences=validatePreferences(await body(request))}catch(e){if(e instanceof HttpError)throw e;throw new HttpError(400,e.message)}
+            await store.savePreferences(preferences);return json({preferences});
+          }
+        }
+        if(multi&&path==='/api/bug-reports'&&method==='POST'){
+          const input=await body(request),message=typeof input?.message==='string'?input.message.trim():'';
+          if(message.length<5||message.length>2000)throw new HttpError(400,'Enter a report of 5–2000 characters.');
+          if(await store.recentReports(clock())>=5)throw new HttpError(429,'You can send up to five bug reports per hour.');
+          return json({report:await store.reportBug(message)},201);
+        }
+        if(multi&&path==='/api/admin/bug-reports'&&method==='GET'){
+          if(!admin)throw new HttpError(403,'Administrator access required.');
+          return json({reports:await store.bugReports()});
+        }
         if(multi&&path==='/api/profile'&&method==='POST'){
           const previous=await store.profile();
           if(previous?.linked_at&&clock()-Date.parse(previous.linked_at)<60000)throw new HttpError(429,'Wait one minute before changing your linked Riot account.');
           const account=await riot.account(await body(request));
+          if(previous&&previous.account.puuid!==account.puuid)throw new HttpError(409,'One Riot account per Rift Odyssea account. Contact support if your original link is incorrect.');
           return json({account:(await store.saveProfile(account)).account});
         }
         if(path==='/api/challenges'&&method==='GET'){
@@ -74,11 +92,12 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           const rows=await store.list(detail);
           // Finished pre-migration challenges never enter the cron queue. Materialize
           // one at a time during reads, preserving all history in the new table.
+          if(opt&&detail){const i=rows.findIndex(row=>row.id===detail);if(i!==-1){const hydrated=await store.get(detail);if(hydrated)rows[i]={...hydrated,progress:null};}}
           if(opt){
-            const i=rows.findIndex(row=>row.active===false&&!row.progress);
+            const i=rows.findIndex(row=>row.active===false&&!row.progress&&row.id!==detail);
             if(i!==-1){
-              const row=rows[i];
-              const materialized=await store.update(row,{challenge:row.challenge,active:false,cursor:row.cursor,scan:row.scan,next_sync:row.next_sync,sync_error:row.sync_error,idle_checks:row.idle_checks||0});
+              const row=await store.get(rows[i].id);
+              const materialized=row&&await store.update(row,{challenge:row.challenge,active:false,cursor:row.cursor,scan:row.scan,next_sync:row.next_sync,sync_error:row.sync_error,idle_checks:row.idle_checks||0});
               if(materialized)rows[i]=materialized;
             }
           }
@@ -92,20 +111,36 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           if(!account)throw new HttpError(400,'Link a Riot account first.');
           const {roster,patch}=await riot.roster();
           const rules={mode:input.rules.mode,roles:input.rules.roles,condition:input.rules.condition,target:input.rules.target};
-          const now=clock(),challenge=createChallenge({rules,roster,patch,account,now});
+          const now=clock();let challenge;
+          try{challenge=createChallenge({rules,roster,patch,account,now,name:input.name,pool:input.pool});}catch(e){throw new HttpError(400,e.message)}
           const row=await store.insert({id:challenge.id,challenge,revision:0,active:true,cursor:0,scan:null,next_sync:new Date(now).toISOString()});
           return json(publicChallenge(row,opt),201);
         }
-        const match=path.match(/^\/api\/challenges\/([^/]+)(\/sync)?$/);
+        const match=path.match(/^\/api\/challenges\/([^/]+)(\/sync|\/manage)?$/);
         if(match&&uuid.test(match[1])){
           const row=await store.get(match[1]);if(!row)throw new HttpError(404,'Challenge not found.');
-          if(match[2]&&method==='POST'){
+          if(match[2]==='/manage'&&method==='POST'){
+            const input=await body(request),now=clock();
+            if(input.action==='restart'){
+              if((await store.list()).length>=(multi?10:100))throw new HttpError(409,'Delete an old challenge before creating another.');
+              const challenge=restartChallenge(row.challenge,now);
+              const created=await store.insert({id:challenge.id,challenge,revision:0,active:true,cursor:0,scan:null,next_sync:new Date(now).toISOString()});
+              return json(publicChallenge(created,opt),201);
+            }
+            let challenge;try{challenge=changeChallenge(row.challenge,input,now)}catch(e){throw new HttpError(400,e.message)}
+            const active=stateOf(challenge)==='active'&&!evaluate(challenge).finished;
+            const changes={challenge,active,cursor:row.cursor,scan:row.scan,next_sync:input.action==='resume'?new Date(now).toISOString():row.next_sync,sync_error:row.sync_error,idle_checks:row.idle_checks||0};
+            const saved=await store.update(row,changes);
+            if(!saved)throw new HttpError(409,'Challenge changed during synchronization. Refresh and retry.');
+            return json(publicChallenge(saved,opt));
+          }
+          if(match[2]==='/sync'&&method==='POST'){
             const result=await syncRow(store,riot,row,clock(),{manual:true,opt});
             if(!result)throw new HttpError(404,'Challenge was deleted.');
             return json(publicChallenge(result,opt));
           }
           if(!match[2]&&method==='DELETE'){await store.remove(row.id);return json({deleted:true})}
-          if(!match[2]&&method==='GET')return json(publicChallenge(row,opt));
+          if(!match[2]&&method==='GET')return json(publicChallenge(opt?{...row,progress:null}:row,opt));
         }
         throw new HttpError(404,'Endpoint not found.');
       }catch(e){if(!(e instanceof HttpError))console.error('Worker request failed', {route:new URL(request.url).pathname, type:e?.name||'Error'});return json({error:e instanceof HttpError?e.message:'Backend temporarily unavailable.'},e instanceof HttpError?e.status:502)}

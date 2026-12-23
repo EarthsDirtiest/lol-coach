@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import * as engine from '../engine.js';
 for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},{hostname:'riftodyssea.com',pathname:'/'},{hostname:'www.riftodyssea.com',pathname:'/'}])test('hosted sign-in uses discovered config at '+site.hostname,async()=>{
   const source=(await readFile(new URL('../app.js',import.meta.url),'utf8'))
-    .replace(/^import .*?from '\.\/engine\.js';\s*/,'')
+    .replace(/^import .*?from '\.\/engine\.js(?:\?[^']*)?';\s*/,'')
     .replace("await import('./vendor/supabase-2.120.1.js')","mockSDK");
   const values=new Map(),sessionValues=new Map();
   const storage=map=>({getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)});
@@ -57,7 +57,7 @@ test('insecure hosted startup upgrades to HTTPS without contacting the API',asyn
 
 test('hosted startup exposes the failing stage and hides legacy connection settings',async()=>{
   const source=(await readFile(new URL('../app.js',import.meta.url),'utf8'))
-    .replace(/^import .*?from '\.\/engine\.js';\s*/,'')
+    .replace(/^import .*?from '\.\/engine\.js(?:\?[^']*)?';\s*/,'')
     .replace("await import('./vendor/supabase-2.120.1.js')","mockSDK");
   const elements=new Map(),root={innerHTML:'',querySelectorAll:()=>[]};
   const document={hidden:false,querySelector(selector){if(selector==='#app')return root;if(!elements.has(selector))elements.set(selector,{setAttribute(){}});return elements.get(selector)},addEventListener(){}};

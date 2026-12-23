@@ -120,3 +120,13 @@ The existing multi-user system remains unchanged until `OPTIMIZATION_ENABLED=tru
 
 If activation causes trouble, set `OPTIMIZATION_ENABLED=false`, allow deployment to complete, then immediately run `supabase/restore-inline.sql` to recreate inline histories (the UI can temporarily show incomplete progress between these steps). Do not delete the normalized tables. Restore preserves the old and new copies and increments revisions to invalidate stale sync jobs. Re-enable optimization only after troubleshooting. Database migration/real email and Riot traffic must be verified in the deployed installation; local tests mock these services.
 
+
+## Quality-of-life update (December 2026)
+
+Before deploying this release, apply `supabase/quality-of-life.sql` to the existing multi-user database. It adds server-only preferences/bug reports and enforces unique Riot PUUIDs with an immutable account link. Check for duplicate PUUIDs before migrating; do not delete or merge users automatically. Existing challenge and match data is retained. The migration is additive. If a Riot link is incorrect, the administrator must handle it separately; this does not verify ownership of a public Riot ID.
+
+- My champions: manual owned/not-owned/unknown, disabled state, and personal role tags. Preferences are saved per authenticated account. A–Z still defaults to the full roster; opt into exclusions at challenge creation. Starting at a later champion rotates the eligible roster and wraps after Z. Skipping a current champion requires confirmation of non-ownership, creates a timestamped skip, and is never a completion.
+- Manage challenges: rename, pause/resume, archive/restore, duplicate the configuration, or start a fresh run while retaining the original. Matches that overlap a pause/archive window do not count. Restart preserves the frozen roster and rules, but creates a new run and match history. The existing account challenge limit remains in effect.
+- Challenge progress and match activity: individual attempts, wins/losses, win rates, eligible play time, completed/skipped/remaining counts, detailed rejection reasons, and activity filters. Existing automatic retry/backoff and deduplication are unchanged. Session notifications surface new completions, sync errors, and actions while the app is open.
+- Profile: default role/mode, named rule presets, and bug reports. Reports are available in the private admin dashboard. New tables are service-role-only, with RLS enabled. No account data may be modified by a different signed-in user.
+- `npm test` includes new engine, lifecycle, authorization, preferences, and bug-report tests. Live Riot services and actual match histories still require end-to-end testing with user accounts.
