@@ -70,7 +70,7 @@ test('optimized commit sends owner, revision and only new normalized matches',as
 });
 test('admin metrics require verified administrator identity, not merely an authenticated user',async()=>{
  let reads=0;
- const worker=makeWorker({fetcher:async(url,opt)=>{const uid=opt.headers.Authorization==='Bearer a'?a:b;return Response.json({id:uid,role:'authenticated',email:uid===a?'a@example.test':'b@example.test',email_confirmed_at:'2025-01-01'})},storeFactory:()=>({adminStats:async()=>{reads++;return {users:2}},profile:async()=>null})});
+ const worker=makeWorker({fetcher:async(url,opt)=>{const uid=opt.headers.Authorization==='Bearer a'?a:b;return Response.json({id:uid,role:'authenticated',email:uid===a?'a@example.test':'b@example.test',email_confirmed_at:'2025-01-01'})},storeFactory:()=>({adminStats:async()=>{reads++;return {users:2}},profile:async()=>null,profileState:async()=>({account:null,archivedAccount:null})})});
  const req=(path,token)=>worker.fetch(new Request('https://worker.test'+path,{headers:{Authorization:'Bearer '+token}}),env);
  assert.equal((await req('/api/admin','b')).status,403);assert.equal(reads,0);
  assert.equal((await req('/api/admin','a')).status,200);assert.equal(reads,1);

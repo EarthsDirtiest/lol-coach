@@ -67,9 +67,10 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           if(!opt||!isAdmin(env,ownerId))throw new HttpError(403,'Administrator access required.');
           return json(await store.adminStats());
         }
-        if(multi&&path==='/api/profile'&&method==='GET')return json({account:(await store.profile())?.account||null,...(opt?{admin,optimized:true}:admin?{admin:true}:{})});
+        if(multi&&path==='/api/profile'&&method==='GET'){const state=await store.profileState();return json({...state,...(opt?{admin,optimized:true}:admin?{admin:true}:{})});}
+        if(multi&&path==='/api/profile'&&method==='DELETE'){const input=await body(request);if(input?.confirm!==true)throw new HttpError(400,'Confirm that you want to unlink your Riot account.');return json(await store.unlinkProfile());}
         if(multi&&path==='/api/preferences'){
-          if(method==='GET')return json({preferences:validatePreferences((await store.preferences())||{})});
+          if(method==='GET'){const saved=await store.preferences();return json({preferences:validatePreferences(saved||{}),setupRequired:!saved});}
           if(method==='POST'){
             let preferences;try{preferences=validatePreferences(await body(request))}catch(e){if(e instanceof HttpError)throw e;throw new HttpError(400,e.message)}
             await store.savePreferences(preferences);return json({preferences});
@@ -86,11 +87,11 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           return json({reports:await store.bugReports()});
         }
         if(multi&&path==='/api/profile'&&method==='POST'){
+          const input=await body(request);
           const previous=await store.profile();
-          if(previous?.linked_at&&clock()-Date.parse(previous.linked_at)<60000)throw new HttpError(429,'Wait one minute before changing your linked Riot account.');
-          const account=await riot.account(await body(request));
-          if(previous&&previous.account.puuid!==account.puuid)throw new HttpError(409,'One Riot account per Rift Odyssea account. Contact support if your original link is incorrect.');
-          return json({account:(await store.saveProfile(account)).account});
+          if(previous)throw new HttpError(409,'Unlink your current Riot account first.');
+          const account=await riot.account(input);
+          return json(await store.saveProfile(account,input.confirmReset===true));
         }
         if(path==='/api/challenges'&&method==='GET'){
           const detail=uuid.test(url.searchParams.get('detail')||'')?url.searchParams.get('detail'):null;

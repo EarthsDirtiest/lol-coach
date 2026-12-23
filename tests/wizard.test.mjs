@@ -95,3 +95,23 @@ test('authenticated multiplayer wizard creates a co-op lobby and uses ready/star
  await h.act('mp-ready');assert.equal(h.button('act','mp-start').disabled,false);await h.act('mp-start');assert.match(h.root.innerHTML,/Shared progress/);assert.match(h.root.innerHTML,/Aatrox/);await h.act('mp-sync');
  assert.equal(h.run('calls[0].payload.mode'),'coop');assert.equal(h.run('calls.at(-1).path'),'/api/lobbies/lobby-test/sync');
 });
+
+
+test('first-time setup requires both choices, persists them, and preselects new challenge rules',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ h.run(`multiUser=true;authSession={user:{id:'test'}};accessState='approved';qolReady=true;setupRequired=true;let savedPrefs;getAPI=async(path,method,payload)=>{if(path==='/api/preferences'&&method==='POST'){savedPrefs=payload;return {preferences:payload}}throw Error('Unexpected request');};render();`);
+ assert.match(h.root.innerHTML,/First-time setup/);assert.match(h.root.innerHTML,/id="finish-setup" disabled/);
+ await h.choose('TOP');assert.match(h.root.innerHTML,/id="finish-setup" disabled/);
+ await h.choose('draft');assert.doesNotMatch(h.root.innerHTML,/id="finish-setup" disabled/);
+ await h.element('#finish-setup').onclick();assert.match(h.root.innerHTML,/Your journey awaits/);
+ assert.equal(h.run('savedPrefs.role'),'TOP');assert.equal(h.run('savedPrefs.mode'),'draft');await h.act('start');assert.equal(h.run('wizard.roles[0]'),'TOP');assert.equal(h.run('wizard.mode'),'draft');
+});
+test('unlink confirmation warns of permanent deletion on switch and clears challenge views only after success',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ h.run(`multiUser=true;authSession={user:{id:'test'}};accessState='approved';qolReady=true;let called=false;getAPI=async(path,method,payload)=>{if(path==='/api/profile'&&method==='DELETE'&&payload.confirm){called=true;return {account:null,archivedAccount:account}}throw Error('Unexpected request');};accountDialog();`);
+ h.element('#unlink-account').onclick();assert.match(h.element('#modal-body').innerHTML,/permanently deletes/);assert.equal(h.run('called'),false);
+ await h.element('#unlink-confirm').onclick();assert.equal(h.run('called'),true);assert.equal(h.run('account'),null);assert.match(h.root.innerHTML,/Challenges saved temporarily/);
+ h.run('accountDialog()');assert.match(h.element('#modal-body').innerHTML,/Warning: connecting a different account permanently deletes/);assert.match(h.element('#modal-body').innerHTML,/name="confirmReset"/);
+});

@@ -13,6 +13,7 @@ let accessToken=sessionStorage.getItem('odyssey.access')||'';
 let roster=Array.isArray(persisted.roster)?persisted.roster:[], patch=persisted.patch||'';
 let selected=cloud?persisted.cloudSelected||null:challenges.find(c=>c.id===persisted.selected)?.id||challenges[0]?.id||null;
 let preferences=(()=>{try{return validatePreferences(persisted.preferences||{})}catch{return validatePreferences({})}})(),qolReady=!hosted,preferencesBusy=false,reportList=[],showHistory=false,matchFilter='all',slotFilter='all',notifications=[],preferenceError='';
+let archivedAccount=null,accountBusy=false,setupRequired=false,preferencesLoading=false,setupBusy=false,setupError='',setupRole='',setupMode='';
 let lobby=null,lobbies=[],lobbyLoading=false,lobbyBusy=false,lobbyError='',lastLobbyRefresh=0;
 let view=selected?'challenge':'home', wizard=null, syncing=false, syncError='', rosterError='', syncMessage='', filter='';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -56,23 +57,24 @@ const timePlayed=seconds=>Math.floor((seconds||0)/3600)+'h '+Math.floor((seconds
 const championDisabled=key=>Boolean(preferences.champions[key]?.disabled||preferences.champions[key]?.ownership==='unowned');
 function notifyUser(message){notifications.unshift({message,time:Date.now()});notifications=notifications.slice(0,30);toast(message)}
 function detectProgress(before,after){for(const c of after){const previous=before.find(old=>old.id===c.id);if(!previous)continue;const delta=completedOf(progressOf(c))-completedOf(progressOf(previous));if(delta>0)notifyUser(titleOf(c)+': '+delta+' champion'+(delta===1?'':'s')+' completed!');if(c.syncError&&c.syncError!==previous.syncError)notifyUser(titleOf(c)+': synchronization will retry.');}}
-async function loadPreferences(){if(!multiUser)return;const generation=authGeneration;try{const data=await getAPI('/api/preferences');if(generation===authGeneration){preferences=validatePreferences(data.preferences);qolReady=true;preferenceError='';}}catch(e){if(generation===authGeneration)preferenceError=e.message;}finally{if(generation===authGeneration)render();}}
+async function loadPreferences(){if(!multiUser||preferencesLoading)return;const generation=authGeneration;preferencesLoading=true;try{const data=await getAPI('/api/preferences');if(generation===authGeneration){preferences=validatePreferences(data.preferences);qolReady=true;preferenceError='';if(data.setupRequired&&!setupRequired){setupRole='';setupMode='';setupRequired=true;if(modal.open)modal.close();}else if(!data.setupRequired)setupRequired=false;}}catch(e){if(generation===authGeneration)preferenceError=e.message;}finally{if(generation===authGeneration){preferencesLoading=false;render();}}}
 async function savePreferences(next){const checked=validatePreferences(next),generation=authGeneration;if(preferencesBusy)throw Error('Wait for preferences to save.');preferencesBusy=true;try{if(multiUser){const data=await getAPI('/api/preferences','POST',checked);if(generation!==authGeneration)return;preferences=validatePreferences(data.preferences);}else{preferences=checked;save();}notifyUser('Preferences saved.');}finally{if(generation===authGeneration)preferencesBusy=false;}}
 function wizardPool(w=wizard){const settings=w?.pool||{};if(settings.fixed)return settings.fixed;return {excluded:roster.filter(c=>(settings.respectDisabled||settings.ownedOnly)&&championDisabled(c.key)).map(c=>c.key),start:settings.start??null};}
 function poolPreview(w=wizard){try{return normalizePool(wizardPool(w),roster);}catch{return null;}}
 
 async function refreshCloud(){
-  if(!cloud||cloudLoading)return;
+  if(!cloud||cloudLoading||accountBusy)return;
   cloudLoading=true;const generation=authGeneration,requested=optimizationActive&&view==='challenge'?selected:null;
   try {
     const wasPending=accessState!=='approved';
-    const profile=multiUser&&(!optimizationActive||!account||accessState!=='approved')?await getAPI('/api/profile'):null;
+    const profile=multiUser?await getAPI('/api/profile'):null;
     if(generation!==authGeneration)return;
     if(profile?.access==='pending'){accessState='pending';syncError='';return;}
     if(multiUser)accessState='approved';
     const data=await getAPI('/api/challenges'+(requested?'?detail='+encodeURIComponent(requested):''));
     if(!cloud||generation!==authGeneration)return;
-    detectProgress(challenges,data.challenges);challenges=data.challenges;if(profile){account=profile.account;optimizationActive=Boolean(profile.optimized);adminAllowed=Boolean(profile.admin);}lastCloudRefresh=Date.now();
+    detectProgress(challenges,data.challenges);challenges=data.challenges;if(profile){account=profile.account;archivedAccount=profile.archivedAccount||null;optimizationActive=Boolean(profile.optimized);adminAllowed=Boolean(profile.admin);}lastCloudRefresh=Date.now();
+    if(profile&&!account){lobby=null;lobbies=[];if(['lobby','multiplayer','challenge'].includes(view))view='home';}
     if(!challenges.some(c=>c.id===selected)){selected=challenges[0]?.id||null;if(view==='challenge'&&!selected)view='home';}
     syncError='';save();if(multiUser&&wasPending){loadRoster();loadPreferences();}
   }catch(e){if(generation===authGeneration)syncError=e.message;}
@@ -86,12 +88,13 @@ async function loadRoster(){
   }catch(e){rosterError=roster.length?'Using cached roster; could not check for a new patch.':'Unable to load champion roster. Check your connection.'}
   render();
 }
-function renderHeader(){const accountButton=$('#account-btn'),settings=$('#settings-btn');accountButton.textContent=account?account.gameName+'#'+account.tagLine:'Connect Riot account';accountButton.hidden=multiUser&&accessState!=='approved'||authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);settings.hidden=multiUser&&accessState!=='approved'||authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);if(multiUser){settings.textContent='Profile';settings.setAttribute?.('aria-label','Profile');settings.title='Your profile';}}
-function render(){renderHeader();if(authBooting||authInitError||multiUser&&(!authSession||authRecovery)){renderAuth();return}if(multiUser&&accessState!=='approved'){renderAccess();return}if(view==='admin'&&adminAllowed)renderAdmin();else if(view==='multiplayer')renderMultiplayer();else if(view==='lobby')renderLobby();else if(view==='wizard')renderWizard();else if(view==='challenge'&&current())renderChallenge(current());else renderHome()}
+function renderHeader(){const accountButton=$('#account-btn'),settings=$('#settings-btn');accountButton.textContent=account?account.gameName+'#'+account.tagLine:'Connect Riot account';accountButton.hidden=multiUser&&accessState!=='approved'||authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);settings.hidden=multiUser&&accessState!=='approved'||authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);if(setupRequired||preferencesLoading&&!qolReady)accountButton.hidden=true;if(multiUser){settings.textContent='Profile';settings.setAttribute?.('aria-label','Profile');settings.title='Your profile';}}
+function render(){renderHeader();if(authBooting||authInitError||multiUser&&(!authSession||authRecovery)){renderAuth();return}if(multiUser&&accessState!=='approved'){renderAccess();return}if(multiUser&&preferencesLoading&&!qolReady){app.innerHTML='<section class="card progress-card"><h2>Preparing your profile…</h2></section>';return}if(multiUser&&setupRequired){renderSetup();return}if(view==='admin'&&adminAllowed)renderAdmin();else if(view==='multiplayer')renderMultiplayer();else if(view==='lobby')renderLobby();else if(view==='wizard')renderWizard();else if(view==='challenge'&&current())renderChallenge(current());else renderHome()}
 function challengeCard(c){let p=progressOf(c),total=c.rosterCount||c.roster?.length||1;return '<button class="card history-card" data-open="'+esc(c.id)+'"><span class="pill '+(p.finished?'gold':'')+'">'+esc(stateLabel(c,p))+'</span><h3 style="margin-top:12px">'+esc(titleOf(c))+'</h3><div class="small">'+esc(modeText(c.rules.mode))+' · '+esc(roleText(c.rules.roles))+'</div><div class="track"><span style="width:'+100*completedOf(p)/total+'%"></span></div><div class="row"><strong>'+completedOf(p)+' / '+total+'</strong><span class="small right">'+(skippedOf(p)?skippedOf(p)+' skipped · ':'')+(p.current?esc(p.current.name):'Finished')+'</span></div><span class="small">'+esc(date(c.startedAt))+'</span></button>'}
 function renderHome(){const active=challenges.filter(c=>stateOf(c)!=='archived'&&!progressOf(c).finished),history=challenges.filter(c=>!active.includes(c));app.innerHTML=`
   <div class="heading-row"><div><div class="eyebrow">Your challenges</div><h1>Your journey awaits.</h1><p class="muted">Master the Rift, one champion at a time.</p></div><div class="row">${qolReady?'<button class="ghost" data-act="champions">My champions</button><button class="ghost" data-act="notifications">Notifications'+(notifications.length?' ('+notifications.length+')':'')+'</button>':preferenceError?'<button class="ghost" data-act="retry-preferences">Retry preferences</button>':''}${multiUser&&optimizationActive?'<button class="ghost" data-act="mp-home">Multiplayer</button>':''}<button class="primary" data-act="start">＋ Start challenge</button></div></div>
   ${challenges.length?'':'<section class="card empty-hero"><div><span class="eyebrow">A–Z CHALLENGE</span><h2>Every champion.<br>One epic journey.</h2><p class="muted">Choose your rules, track your League matches and work through the entire roster in alphabetical order.</p><button class="primary" data-act="start">Start challenge →</button></div></section>'}
+  ${archivedAccount&&!account?'<div class="notice"><strong>Challenges saved temporarily.</strong> Reconnect '+esc(archivedAccount.gameName+'#'+archivedAccount.tagLine)+' to restore them. A different Riot account permanently deletes them.</div>':''}
   ${!account?'<div class="notice">Connect your Riot account to automatically read match history. Your account is linked by public Riot ID; no Riot password is required. <button class="ghost" style="margin-top:8px" data-act="connect">Connect account</button></div>':''}
   ${cloud?'<div class="notice">'+esc(syncError|| (cloudLoading?'Loading saved challenges…':'Cloud progress is enabled. Matches sync even when this app is closed.'))+'</div>':''}
   ${rosterError?'<div class="notice">'+esc(rosterError)+'</div>':''}
@@ -171,19 +174,19 @@ function renderWizard(){
   });
 }
 function bind(){app.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{selected=b.dataset.open;view='challenge';filter='';slotFilter='all';matchFilter='all';syncError='';syncMessage='';save();render();if(optimizationActive)refreshCloud();else sync()});app.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>act(b.dataset.act))}
-async function act(a){if(a.startsWith('mp-')){await multiplayerAction(a);return;}if(syncing&&view==='wizard')return;if(a==='retry-preferences'){await loadPreferences();return;}if(['champions','notifications','history','rename','duplicate','restart','pause','resume','archive','skip','preset-save','preferences','report'].includes(a)){await qolAction(a);return;}if(a==='start')startWizard();if(a==='home'||a==='cancel'){view='home';wizard=null;render()}if(a==='connect')accountDialog();if(a==='next'&&wizard&&canAdvance(wizard)){if(wizard.step===2&&qolReady){try{wizard.name=cleanName(wizard.name)}catch(e){toast(e.message);return;}}wizard.step++;render()}if(a==='prev'&&wizard&&wizard.step>0){wizard.step--;render()}if(a==='allroles'){wizard.roles=ROLES.map(r=>r.id);render()}if(a==='clearroles'){wizard.roles=[];render()}if(a==='sync')sync();if(a==='details')refreshCloud();if(a==='admin-refresh'&&adminAllowed)loadAdmin();if(a==='launch'){try{if(!wizard||wizard.step!==steps.length-1||!['solo','multi'].includes(wizard.playerMode)||wizard.type!=='az')return;validateRules(wizard);if(syncing||cloudLoading)return;const rules={mode:wizard.mode,roles:wizard.roles,condition:wizard.condition,target:wizard.target};
+async function act(a){if(accountBusy)return;if(a.startsWith('mp-')){await multiplayerAction(a);return;}if(syncing&&view==='wizard')return;if(a==='retry-preferences'){await loadPreferences();return;}if(['champions','notifications','history','rename','duplicate','restart','pause','resume','archive','skip','preset-save','preferences','report'].includes(a)){await qolAction(a);return;}if(a==='start')startWizard();if(a==='home'||a==='cancel'){view='home';wizard=null;render()}if(a==='connect')accountDialog();if(a==='next'&&wizard&&canAdvance(wizard)){if(wizard.step===2&&qolReady){try{wizard.name=cleanName(wizard.name)}catch(e){toast(e.message);return;}}wizard.step++;render()}if(a==='prev'&&wizard&&wizard.step>0){wizard.step--;render()}if(a==='allroles'){wizard.roles=ROLES.map(r=>r.id);render()}if(a==='clearroles'){wizard.roles=[];render()}if(a==='sync')sync();if(a==='details')refreshCloud();if(a==='admin-refresh'&&adminAllowed)loadAdmin();if(a==='launch'){try{if(!wizard||wizard.step!==steps.length-1||!['solo','multi'].includes(wizard.playerMode)||wizard.type!=='az')return;validateRules(wizard);if(syncing||cloudLoading)return;const rules={mode:wizard.mode,roles:wizard.roles,condition:wizard.condition,target:wizard.target};
 const extra=qolReady?{name:wizard.name,pool:wizardPool(wizard)}:{};const generation=authGeneration;let c;if(wizard.playerMode==='multi'){if(!multiUser||!optimizationActive)return;syncing=true;render();try{const created=await getAPI('/api/lobbies','POST',{mode:wizard.multiplayerMode,rules,...extra});if(generation!==authGeneration)return;lobby=created;wizard=null;view='lobby';lastLobbyRefresh=Date.now();lobbyError='';}finally{if(generation===authGeneration){syncing=false;render();}}return;}if(cloud){syncing=true;render();try{c=await getAPI('/api/challenges','POST',multiUser?{rules,...extra}:{rules,...extra,account:{name:account.gameName,tag:account.tagLine,region:account.region}})}finally{if(generation===authGeneration)syncing=false;}}else c=createChallenge({rules,roster,account,patch,...extra});if(generation!==authGeneration)return;challenges=[c,...challenges];selected=c.id;save();view='challenge';wizard=null;filter='';syncError='';syncMessage='';render();sync()}catch(e){toast(e.message);render()}}if(a==='delete'){const c=current();if(c&&confirm('Delete this challenge and all its saved progress?')){if(syncing||cloudLoading)return;const generation=authGeneration;if(cloud){syncing=true;try{await getAPI('/api/challenges/'+encodeURIComponent(c.id),'DELETE')}catch(e){toast(e.message);return}finally{if(generation===authGeneration)syncing=false;}}if(generation!==authGeneration)return;challenges=challenges.filter(x=>x.id!==c.id);selected=null;view='home';save();render()}}}
 const mpLabel=mode=>mode==='coop'?'Co-op':'Race';
 const mpStatus=status=>({waiting:'Waiting for players',active:'In progress',finished:'Completed',cancelled:'Closed'})[status]||status;
 async function loadLobbies(){
-  if(!multiUser||!optimizationActive||lobbyLoading||lobbyBusy)return;
+  if(!multiUser||!optimizationActive||lobbyLoading||lobbyBusy||accountBusy||!account)return;
   const generation=authGeneration;lobbyLoading=true;lobbyError='';render();
   try{const data=await getAPI('/api/lobbies');if(generation===authGeneration){lobbies=data.lobbies;lastLobbyRefresh=Date.now();}}
   catch(e){if(generation===authGeneration)lobbyError=e.message;}
   finally{if(generation===authGeneration){lobbyLoading=false;render();}}
 }
 async function loadLobby(id=lobby?.id){
-  if(!id||lobbyLoading||lobbyBusy)return;
+  if(!id||lobbyLoading||lobbyBusy||accountBusy||!account)return;
   const generation=authGeneration;lobbyLoading=true;lobbyError='';
   try{const data=await getAPI('/api/lobbies/'+encodeURIComponent(id));if(generation===authGeneration&&view==='lobby'){lobby=data;lastLobbyRefresh=Date.now();}}
   catch(e){if(generation===authGeneration&&view==='lobby')lobbyError=e.message;}
@@ -212,7 +215,8 @@ function renderLobby(){
   <p class="small section">Lobby updates automatically every 20 seconds while open. Match checks use the existing Riot API sync schedule.</p>`;bind();
 }
 async function multiplayerAction(a){
-  if(!multiUser||!optimizationActive)return;
+  if(!multiUser||!optimizationActive||accountBusy)return;
+  if(!account){accountDialog();return;}
   if(a==='mp-home'){view='multiplayer';lobby=null;render();await loadLobbies();return;}
   if(a==='mp-create'){startWizard();wizard.playerMode='multi';render();return;}
   if(a==='mp-join'){
@@ -232,7 +236,38 @@ async function multiplayerAction(a){
 }
 function openDialog(html){$('#modal-body').innerHTML=html;if(!modal.open)modal.showModal();$('#close-modal').onclick=()=>modal.close()}
 function dialogHeading(title){return '<div class="modal-title"><h2>'+esc(title)+'</h2><button class="icon-btn" id="close-modal" aria-label="Close">✕</button></div>'}
-function accountDialog(){if(multiUser&&accessState!=='approved')return;if(multiUser&&account&&qolReady){openDialog(dialogHeading('Linked Riot account')+'<p>'+esc(account.gameName+'#'+account.tagLine)+'</p><p class="muted">One Rift Odyssea account is linked to exactly one Riot account. Contact support if this is incorrect.</p>');return;}openDialog(dialogHeading('Riot account')+'<p class="muted" style="margin-top:12px">Link the Riot ID whose League matches will be checked. This public lookup does not verify account ownership.</p><form class="form" id="account-form"><label>Riot ID<input name="riotId" placeholder="GameName#TAG" value="'+esc(account?account.gameName+'#'+account.tagLine:'')+'" required maxlength="45"></label><label>Match region<select name="region">'+[['europe','Europe (EUW / EUNE / TR / RU)'],['americas','Americas'],['asia','Asia'],['sea','Southeast Asia / Oceania']].map(([id,label])=>'<option value="'+id+'" '+((account?.region||'europe')===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label><p class="error-text" id="form-error"></p><button class="primary" type="submit">Connect account</button></form>'+(multiUser?'':'<button class="ghost" id="connect-settings">Backend settings</button>'));if(!multiUser)$('#connect-settings').onclick=settingsDialog;$('#account-form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('button');const d=new FormData(form);const riotId=d.get('riotId').trim(),i=riotId.lastIndexOf('#');if(i<1||i===riotId.length-1){$('#form-error').textContent='Enter your full Riot ID including #TAG.';return}button.disabled=true;button.textContent='Connecting…';try{const generation=authGeneration;const q=new URLSearchParams({name:riotId.slice(0,i),tag:riotId.slice(i+1),region:d.get('region')});const linked=multiUser?(await getAPI('/api/profile','POST',Object.fromEntries(q))).account:await getAPI('/api/account?'+q);if(generation!==authGeneration)return;account=linked;save();modal.close();toast('Riot account connected');render()}catch(error){$('#form-error').textContent=error.message}finally{button.disabled=false;button.textContent='Connect account'}}}
+function clearAccountViews(){challenges=[];selected=null;view='home';wizard=null;lobby=null;lobbies=[];notifications=[];showHistory=false;syncError='';syncMessage='';lobbyError='';lastCloudRefresh=0;lastLobbyRefresh=0;}
+function accountRequestBusy(){return accountBusy||syncing||cloudLoading||lobbyBusy||lobbyLoading||preferencesBusy;}
+function unlinkDialog(){
+  if(!multiUser||!account)return;
+  if(accountRequestBusy()){toast('Wait for the current request to finish.');return;}
+  openDialog(dialogHeading('Unlink Riot account?')+`<div class="form"><div class="notice error"><strong>Your challenges will disappear from Rift Odyssea.</strong><p>Reconnect ${esc(account.gameName+'#'+account.tagLine)} to restore all saved challenges. Connecting a different Riot account permanently deletes all previous challenges and progress, even if you connect the original account again later.</p><p>Multiplayer participation is suspended while unlinked.</p></div><p class="error-text" id="unlink-error"></p><button class="ghost" id="unlink-cancel">Keep account linked</button><button class="ghost danger" id="unlink-confirm">Unlink Riot account</button></div>`);
+  $('#unlink-cancel').onclick=accountDialog;
+  $('#unlink-confirm').onclick=async()=>{
+    if(accountRequestBusy())return;const generation=authGeneration,button=$('#unlink-confirm');accountBusy=true;button.disabled=true;button.textContent='Unlinking…';
+    try{const state=await getAPI('/api/profile','DELETE',{confirm:true});if(generation!==authGeneration)return;account=null;archivedAccount=state.archivedAccount||null;clearAccountViews();modal.close();toast('Riot account unlinked. Challenges saved temporarily.');render();}
+    catch(e){if(generation===authGeneration)$('#unlink-error').textContent=e.message;}
+    finally{if(generation===authGeneration){accountBusy=false;button.disabled=false;button.textContent='Unlink Riot account';}}
+  };
+}
+function accountDialog(){
+  if(multiUser&&(accessState!=='approved'||setupRequired))return;
+  if(accountBusy)return;
+  if(multiUser&&account){openDialog(dialogHeading('Linked Riot account')+`<div class="form"><p><strong>${esc(account.gameName+'#'+account.tagLine)}</strong></p><p class="muted">One Riot account can be linked at a time.</p><button class="ghost danger" id="unlink-account">Unlink Riot account</button></div>`);$('#unlink-account').onclick=unlinkDialog;return;}
+  const previous=archivedAccount;
+  openDialog(dialogHeading(previous?'Reconnect Riot account':'Riot account')+'<p class="muted" style="margin-top:12px">Link the Riot ID whose League matches will be checked. This public lookup does not verify account ownership.</p>'+(previous?'<div class="notice error"><strong>Warning: connecting a different account permanently deletes your saved challenges.</strong><p>Reconnect '+esc(previous.gameName+'#'+previous.tagLine)+' to restore them instead.</p></div>':'')+'<form class="form" id="account-form"><label>Riot ID<input name="riotId" placeholder="GameName#TAG" value="'+esc((account||previous)?(account||previous).gameName+'#'+(account||previous).tagLine:'')+'" required maxlength="45"></label><label>Match region<select name="region">'+[['europe','Europe (EUW / EUNE / TR / RU)'],['americas','Americas'],['asia','Asia'],['sea','Southeast Asia / Oceania']].map(([id,label])=>'<option value="'+id+'" '+(((account||previous)?.region||'europe')===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+(previous?'<label class="account-confirm"><input name="confirmReset" type="checkbox"> <span>I understand that a different Riot account will permanently delete my old challenges.</span></label>':'')+'<p class="error-text" id="form-error"></p><button class="primary" type="submit">'+(previous?'Reconnect account':'Connect account')+'</button></form>'+(multiUser?'':'<button class="ghost" id="connect-settings">Backend settings</button>'));
+  if(!multiUser)$('#connect-settings').onclick=settingsDialog;
+  $('#account-form').onsubmit=async e=>{
+    e.preventDefault();if(accountRequestBusy()){toast('Wait for the current request to finish.');return;}
+    const form=e.currentTarget,button=form.querySelector('button'),d=new FormData(form),riotId=d.get('riotId').trim(),i=riotId.lastIndexOf('#');
+    if(i<1||i===riotId.length-1){$('#form-error').textContent='Enter your full Riot ID including #TAG.';return;}
+    const generation=authGeneration;accountBusy=true;button.disabled=true;button.textContent='Connecting…';
+    try{const q=new URLSearchParams({name:riotId.slice(0,i),tag:riotId.slice(i+1),region:d.get('region')});const state=multiUser?await getAPI('/api/profile','POST',{...Object.fromEntries(q),confirmReset:d.has('confirmReset')}):{account:await getAPI('/api/account?'+q)};
+      if(generation!==authGeneration)return;account=state.account;archivedAccount=null;if(multiUser)clearAccountViews();save();modal.close();toast(state.outcome==='restored'?'Riot account reconnected. Challenges restored.':state.outcome==='reset'?'New Riot account connected. Previous challenges permanently deleted.':'Riot account connected');render();
+    }catch(error){if(generation===authGeneration)$('#form-error').textContent=error.message;}
+    finally{if(generation===authGeneration){accountBusy=false;button.disabled=false;button.textContent=previous?'Reconnect account':'Connect account';if(account&&multiUser)await refreshCloud();}}
+  };
+}
 function selectOptions(items,selected){return items.map(([value,label])=>'<option value="'+esc(value)+'" '+(String(selected)===String(value)?'selected':'')+'>'+esc(label)+'</option>').join('')}
 function wizardSettings(w){
   const preview=poolPreview(w), fixed=w.pool?.fixed;
@@ -287,6 +322,11 @@ function championsDialog(){
     finally{saving=false;saveButton.disabled=false;saveButton.textContent='Save changes';if(generation===authGeneration&&$('#champ-pref-count'))updateCount()}
   };
   draw();
+}
+function renderSetup(){
+  app.innerHTML=`<section class="card setup-card"><div class="eyebrow">First-time setup</div><h1>Make Rift Odyssea yours.</h1><p class="muted">Choose your preferred role and game mode. We'll use these as the defaults for new challenges. You can change them at any time.</p><div class="form"><h2>Preferred role</h2><div class="setup-options">${ROLES.map(r=>option(r.id,r.label,'',setupRole===r.id)).join('')}</div><h2>Preferred game mode</h2><div class="setup-options modes">${MODES.map(m=>option(m.id,m.label,m.description,setupMode===m.id)).join('')}</div><p class="error-text">${esc(setupError)}</p><button class="primary" id="finish-setup" ${!setupRole||!setupMode||setupBusy?'disabled':''}>${setupBusy?'Saving…':'Finish setup'}</button></div></section>`;
+  app.querySelectorAll('[data-choice]').forEach(b=>b.onclick=()=>{if(setupBusy)return;const id=b.dataset.choice;if(ROLES.some(r=>r.id===id))setupRole=id;else setupMode=id;renderSetup();});
+  $('#finish-setup').onclick=async()=>{if(!setupRole||!setupMode||setupBusy)return;const generation=authGeneration;setupBusy=true;setupError='';renderSetup();try{await savePreferences({...preferences,role:setupRole,mode:setupMode});if(generation!==authGeneration)return;setupRequired=false;view='home';}catch(e){if(generation===authGeneration)setupError=e.message;}finally{if(generation===authGeneration){setupBusy=false;render();}}};
 }
 function preferencesDialog(){
   const generation=authGeneration;
@@ -376,10 +416,10 @@ function renderAccess(){
   $('#access-logout').onclick=async()=>{try{const {error}=await authClient.auth.signOut({scope:'local'});if(error)throw error;await applySession(null)}catch(e){toast(e.message)}};
 }
 function profileDialog(){
-  openDialog(dialogHeading('Your profile')+'<p class="muted">'+esc(authSession?.user?.email||'')+'</p><div class="form"><p class="small">Linked Riot ID: '+esc(account?account.gameName+'#'+account.tagLine:'Not linked')+'</p><button class="ghost" id="profile-link">'+(account?'View Riot account':'Link Riot account')+'</button>'+(qolReady?'<button class="ghost" id="profile-champions">My champions</button><button class="ghost" id="profile-prefs">Preferences and presets</button><button class="ghost" id="profile-report">Report a bug</button><button class="ghost" id="profile-notifications">Notifications</button>':'')+(preferenceError?'<p class="small">Preferences unavailable: '+esc(preferenceError)+'</p>':'')+''+(adminAllowed?'<button class="ghost" id="profile-admin">Admin dashboard</button>':'')+'<button class="primary" id="profile-logout">Sign out</button></div>');
-  $('#profile-link').onclick=accountDialog;if(qolReady){$('#profile-champions').onclick=championsDialog;$('#profile-prefs').onclick=preferencesDialog;$('#profile-report').onclick=reportDialog;$('#profile-notifications').onclick=notificationsDialog;}
+  openDialog(dialogHeading('Your profile')+'<p class="muted">'+esc(authSession?.user?.email||'')+'</p><div class="form"><p class="small">Linked Riot ID: '+esc(account?account.gameName+'#'+account.tagLine:'Not linked')+'</p><button class="ghost" id="profile-link">'+(account?'View Riot account':'Link Riot account')+'</button>'+(account&&!setupRequired?'<button class="ghost danger" id="profile-unlink">Unlink Riot account</button>':'')+(qolReady&&!setupRequired?'<button class="ghost" id="profile-champions">My champions</button><button class="ghost" id="profile-prefs">Preferences and presets</button><button class="ghost" id="profile-report">Report a bug</button><button class="ghost" id="profile-notifications">Notifications</button>':'')+(preferenceError?'<p class="small">Preferences unavailable: '+esc(preferenceError)+'</p>':'')+''+(adminAllowed?'<button class="ghost" id="profile-admin">Admin dashboard</button>':'')+'<button class="primary" id="profile-logout">Sign out</button></div>');
+  $('#profile-link').onclick=accountDialog;if(account&&!setupRequired)$('#profile-unlink').onclick=unlinkDialog;if(qolReady&&!setupRequired){$('#profile-champions').onclick=championsDialog;$('#profile-prefs').onclick=preferencesDialog;$('#profile-report').onclick=reportDialog;$('#profile-notifications').onclick=notificationsDialog;}
   if(adminAllowed)$('#profile-admin').onclick=()=>{modal.close();view='admin';adminData=null;approvals=null;adminError='';render();loadAdmin()};
-  $('#profile-logout').onclick=async()=>{if(syncing||cloudLoading){toast('Wait for the current request to finish.');return}try{const {error}=await authClient.auth.signOut({scope:'local'});if(error)throw error;modal.close();await applySession(null);}catch(e){toast(e.message)}};
+  $('#profile-logout').onclick=async()=>{if(accountRequestBusy()||setupBusy){toast('Wait for the current request to finish.');return}try{const {error}=await authClient.auth.signOut({scope:'local'});if(error)throw error;modal.close();await applySession(null);}catch(e){toast(e.message)}};
 }
 async function loadAdmin(){
   if(!adminAllowed||adminLoading)return;
@@ -417,11 +457,11 @@ async function applySession(session){
   const previous=authSession?.user?.id;authSession=session;
   if(previous===session?.user?.id){if(authRecovery||!session)render();return;}
   const generation=++authGeneration;if(modal.open)modal.close();
-  lobby=null;lobbies=[];lobbyLoading=false;lobbyBusy=false;lobbyError='';lastLobbyRefresh=0;challenges=[];account=null;selected=null;view='home';wizard=null;preferences=validatePreferences({});qolReady=false;preferencesBusy=false;notifications=[];reportList=[];showHistory=false;preferenceError='';syncError='';syncMessage='';cloudLoading=false;syncing=false;optimizationActive=false;adminAllowed=false;adminData=null;adminError='';adminLoading=false;lastCloudRefresh=0;accessState='checking';approvals=null;approvalBusy=false;
+  archivedAccount=null;accountBusy=false;setupRequired=false;preferencesLoading=false;setupBusy=false;setupError='';setupRole='';setupMode='';lobby=null;lobbies=[];lobbyLoading=false;lobbyBusy=false;lobbyError='';lastLobbyRefresh=0;challenges=[];account=null;selected=null;view='home';wizard=null;preferences=validatePreferences({});qolReady=false;preferencesBusy=false;notifications=[];reportList=[];showHistory=false;preferenceError='';syncError='';syncMessage='';cloudLoading=false;syncing=false;optimizationActive=false;adminAllowed=false;adminData=null;adminError='';adminLoading=false;lastCloudRefresh=0;accessState='checking';approvals=null;approvalBusy=false;
   render();
   if(!session||authRecovery)return;
   cloudLoading=true;render();
-  try{const profile=await getAPI('/api/profile');if(generation!==authGeneration)return;if(profile.access==='pending'){accessState='pending';return;}accessState='approved';account=profile.account;optimizationActive=Boolean(profile.optimized);adminAllowed=Boolean(profile.admin);const data=await getAPI('/api/challenges');if(generation!==authGeneration)return;challenges=data.challenges;lastCloudRefresh=Date.now();}
+  try{const profile=await getAPI('/api/profile');if(generation!==authGeneration)return;if(profile.access==='pending'){accessState='pending';return;}accessState='approved';account=profile.account;archivedAccount=profile.archivedAccount||null;optimizationActive=Boolean(profile.optimized);adminAllowed=Boolean(profile.admin);const data=await getAPI('/api/challenges');if(generation!==authGeneration)return;challenges=data.challenges;lastCloudRefresh=Date.now();}
   catch(e){if(generation===authGeneration)syncError=e.message;}
   finally{if(generation===authGeneration){cloudLoading=false;render();if(accessState==='approved'){loadRoster();loadPreferences();}}}
 }

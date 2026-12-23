@@ -9,11 +9,13 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
   const table=authEnabled(env)?'odyssey_user_challenges':'odyssey_challenges';
   const opt=optimized(env);
   const scope=ownerId?{owner_id:'eq.'+ownerId}:{};
+  const visible=authEnabled(env)?{unlinked_active:'is.null'}:{};
   async function request(query,method='GET',body,target=table,prefer='return=representation') {
     const headers={apikey:key,'Content-Type':'application/json',Prefer:prefer};
     if(key.startsWith('eyJ'))headers.Authorization='Bearer '+key;
     let r;try{r=await fetcher(base+'/rest/v1/'+target+'?'+new URLSearchParams(query),{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000),redirect:'manual'});}catch(e){console.error('Supabase outbound request failed', {type:e?.name||'Error'});throw new HttpError(502,'Could not reach Supabase from the Worker.');}
     if(r.status===409&&target==='odyssey_profiles')throw new HttpError(409,'This Riot account is already linked. Each Rift Odyssea account can link only one Riot account.');
+    if(r.status===400&&target==='odyssey_user_challenges'&&method==='POST')throw new HttpError(409,'Your linked Riot account changed. Refresh and retry.');
     if(!r.ok)throw new HttpError(502,'Challenge database unavailable.');
     const text=await r.text();return text?JSON.parse(text):null;
   }
@@ -40,8 +42,8 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
     },
     async adminStats(){return rpc('odyssey_admin_stats')},
     async prune(){return rpc('odyssey_prune_optimization')},
-    list:(detail=null)=>opt?rpc('odyssey_list_challenges',{p_owner:ownerId,p_detail:detail}):request({select:'*',order:'created_at.desc',limit:'100',...scope}),
-    async get(id){if(opt)return rpc('odyssey_hydrate_challenge',{p_id:id,p_owner:ownerId});return (await request({id:'eq.'+id,limit:'1',...scope}))[0]||null},
+    list:(detail=null)=>opt?rpc('odyssey_list_challenges',{p_owner:ownerId,p_detail:detail}):request({select:'*',order:'created_at.desc',limit:'100',...scope,...visible}),
+    async get(id){if(opt)return rpc('odyssey_hydrate_challenge',{p_id:id,p_owner:ownerId});return (await request({id:'eq.'+id,limit:'1',...scope,...visible}))[0]||null},
     async insert(row){if(opt){const {matches,...metadata}=row.challenge;row={...row,challenge:metadata,progress:compactProgress(row.challenge)}}return (await request({},'POST',{...row,...(ownerId?{owner_id:ownerId}:{})}))[0]},
     async update(row,changes){
       if(opt&&changes.challenge){
@@ -49,9 +51,9 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
         const delta=Object.fromEntries(Object.entries(matches||{}).filter(([id])=>!Object.hasOwn(row.challenge.matches||{},id)));
         return rpc('odyssey_commit_challenge',{p_id:row.id,p_owner:ownerId,p_revision:row.revision,p_changes:{...changes,challenge:metadata},p_new_matches:delta,p_progress:compactProgress(changes.challenge)});
       }
-      return (await request({id:'eq.'+row.id,revision:'eq.'+row.revision,...scope},'PATCH',{...changes,revision:row.revision+1}))[0]||null;
+      return (await request({id:'eq.'+row.id,revision:'eq.'+row.revision,...scope,...visible},'PATCH',{...changes,revision:row.revision+1}))[0]||null;
     },
-    async remove(id){return (await request({id:'eq.'+id,...scope},'DELETE')).length>0},
+    async remove(id){return (await request({id:'eq.'+id,...scope,...visible},'DELETE')).length>0},
     async due(now){const row=(await request({active:'eq.true',next_sync:'lte.'+new Date(now).toISOString(),order:'next_sync.asc',limit:'1',...(opt?{select:'id'}:{})}))[0];return row?(opt?rpc('odyssey_hydrate_challenge',{p_id:row.id,p_owner:null}):row):null},
     async preferences(){return (await request({...scope,limit:'1'},'GET',undefined,'odyssey_preferences'))[0]?.preferences||null},
     async savePreferences(preferences){await request({on_conflict:'owner_id'},'POST',{owner_id:ownerId,preferences},'odyssey_preferences','resolution=merge-duplicates,return=minimal')},
@@ -59,7 +61,9 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
     async reportBug(message){return (await request({},'POST',{owner_id:ownerId,message},'odyssey_bug_reports'))[0].id},
     async bugReports(){return request({select:'id,message,created_at',order:'created_at.desc',limit:'100'},'GET',undefined,'odyssey_bug_reports')},
     async profile(){if(!ownerId)throw new HttpError(401,'Sign in first.');return (await request({owner_id:'eq.'+ownerId,limit:'1'},'GET',undefined,'odyssey_profiles'))[0]||null},
-    async saveProfile(account){if(!ownerId)throw new HttpError(401,'Sign in first.');return (await request({on_conflict:'owner_id'},'POST',{owner_id:ownerId,account,linked_at:new Date().toISOString()},'odyssey_profiles','resolution=merge-duplicates,return=representation'))[0]},
+    async profileState(){return rpc('odyssey_riot_link_state',{p_owner:ownerId})},
+    async unlinkProfile(){const result=await rpc('odyssey_unlink_riot',{p_owner:ownerId});if(result?.error)throw new HttpError(result.status||409,result.error);return result},
+    async saveProfile(account,confirmReset=false){if(!ownerId)throw new HttpError(401,'Sign in first.');const result=await rpc('odyssey_link_riot',{p_owner:ownerId,p_account:account,p_confirm_reset:confirmReset});if(result?.error)throw new HttpError(result.status||409,result.error);return result},
   };
 }
 
