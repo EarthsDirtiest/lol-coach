@@ -6,12 +6,15 @@ import * as engine from '../engine.js';
 
 // Exercise frontend event handlers in a minimal DOM harness without changing
 // production module boundaries or adding browser dependencies.
-function appHarness(source){
+function appHarness(source,preferences){
   const roster=[{id:'Aatrox',key:266,name:'Aatrox'},{id:'Ahri',key:103,name:'Ahri'}];
-  const initial={account:{gameName:'Test',tagLine:'EUW',region:'europe',puuid:'p'.repeat(78)},roster,patch:'test'};
+  const initial={account:{gameName:'Test',tagLine:'EUW',region:'europe',puuid:'p'.repeat(78)},roster,patch:'test',preferences};
   const data=new Map([['rift-odyssey.v1',JSON.stringify(initial)]]);
   const storage={getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)};
   const elements=new Map();
+  const dialog={open:false,showModal(){this.open=true},close(){this.open=false}};
+  const champGrid={scrollTop:0,tiles:[],html:'',get innerHTML(){return this.html},set innerHTML(markup){this.html=markup;this.tiles=Array.from(markup.matchAll(/<button[^>]*data-pref-key="(\d+)"[^>]*aria-pressed="(true|false)"/g),([_,key,pressed])=>({dataset:{prefKey:key},pressed:pressed==='true',focus(){},click(){this.onclick?.()}}))},querySelectorAll(){return this.tiles}};
+  elements.set('#modal',dialog);elements.set('#champ-pref-list',champGrid);
   let html='',buttons=[];
   const root={
     get innerHTML(){return html},
@@ -52,4 +55,30 @@ test('quality-of-life wizard previews a rotated roster with a custom challenge n
  const start=h.element('#starting-champion');start.value='103';start.onchange();
  await h.act('next');assert.match(h.root.innerHTML,/My rotated run/);assert.match(h.root.innerHTML,/Starting champion<\/span><strong>Ahri/);
  await h.act('launch');const c=h.saved().challenges[0];assert.equal(c.name,'My rotated run');assert.deepEqual(c.roster.map(x=>x.key),[103,266]);
+});
+
+
+test('champion grid toggles individual portraits, enables/disables all even during search, and persists the selection',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await h.act('champions');const grid=h.element('#champ-pref-list');
+ const tile=key=>grid.tiles.find(t=>Number(t.dataset.prefKey)===key);
+ assert.equal(grid.tiles.length,2);assert.ok(grid.tiles.every(t=>t.pressed));
+ assert.doesNotMatch(h.element('#modal-body').innerHTML,/Role tag|Ownership<select|Not owned/);
+ assert.equal(h.element('#champ-enable-all').disabled,true);
+ tile(266).click();assert.equal(tile(266).pressed,false);assert.equal(tile(103).pressed,true);
+ assert.match(h.element('#champ-pref-count').innerHTML,/1 enabled.*1 disabled/);
+ const search=h.element('#champ-pref-search');search.oninput({target:{value:'Ahri'}});assert.equal(grid.tiles.length,1);
+ h.element('#champ-disable-all').onclick();assert.equal(tile(103).pressed,false);assert.match(h.element('#champ-pref-count').innerHTML,/0 enabled.*2 disabled/);
+ h.element('#champ-enable-all').onclick();assert.equal(tile(103).pressed,true);search.oninput({target:{value:''}});assert.ok(grid.tiles.every(t=>t.pressed));
+ tile(103).click();await h.element('#champ-pref-save').onclick();assert.deepEqual(h.saved().preferences.champions,{'103':{ownership:'unknown',disabled:true,roles:[]}});
+ await h.act('champions');assert.equal(tile(103).pressed,false);assert.equal(tile(266).pressed,true);
+});
+test('legacy not-owned champions are disabled and the wizard uses the simplified optional exclusion',async()=>{
+ const source=await readFile(new URL('../app.js',import.meta.url),'utf8'), h=appHarness(source,{champions:{266:{ownership:'unowned',disabled:false,roles:['TOP']}}});
+ await h.act('champions');const grid=h.element('#champ-pref-list');assert.equal(grid.tiles.find(t=>t.dataset.prefKey==='266').pressed,false);
+ await h.element('#champ-pref-save').onclick();assert.deepEqual(h.saved().preferences.champions,{266:{ownership:'unknown',disabled:true,roles:[]}});
+ await h.act('start');await h.choose('solo');await h.act('next');await h.choose('az');await h.act('next');
+ assert.doesNotMatch(h.root.innerHTML,/exclude-unowned/);
+ const exclude=h.element('#exclude-disabled');exclude.checked=true;exclude.onchange();assert.match(h.root.innerHTML,/1 eligible champions · 1 excluded/);
+ await h.act('next');await h.act('launch');assert.deepEqual(h.saved().challenges[0].roster.map(c=>c.key),[103]);
 });

@@ -51,12 +51,13 @@ const skippedOf=p=>p.skipped??0;
 const stateLabel=(c,p)=>stateOf(c)==='archived'?'Archived':p.finished?(skippedOf(p)?'Finished with skips':'Completed'):stateOf(c)==='paused'?'Paused':'In progress';
 const percentage=(wins,attempts)=>attempts?Math.round(wins/attempts*100)+'%':'—';
 const timePlayed=seconds=>Math.floor((seconds||0)/3600)+'h '+Math.floor((seconds||0)%3600/60)+'m';
-const championPref=key=>preferences.champions[key]||{ownership:'unknown',disabled:false,roles:[]};
+// Legacy 'not owned' selections are equivalent to disabled in the simplified picker.
+const championDisabled=key=>Boolean(preferences.champions[key]?.disabled||preferences.champions[key]?.ownership==='unowned');
 function notifyUser(message){notifications.unshift({message,time:Date.now()});notifications=notifications.slice(0,30);toast(message)}
 function detectProgress(before,after){for(const c of after){const previous=before.find(old=>old.id===c.id);if(!previous)continue;const delta=completedOf(progressOf(c))-completedOf(progressOf(previous));if(delta>0)notifyUser(titleOf(c)+': '+delta+' champion'+(delta===1?'':'s')+' completed!');if(c.syncError&&c.syncError!==previous.syncError)notifyUser(titleOf(c)+': synchronization will retry.');}}
 async function loadPreferences(){if(!multiUser)return;const generation=authGeneration;try{const data=await getAPI('/api/preferences');if(generation===authGeneration){preferences=validatePreferences(data.preferences);qolReady=true;preferenceError='';}}catch(e){if(generation===authGeneration)preferenceError=e.message;}finally{if(generation===authGeneration)render();}}
 async function savePreferences(next){const checked=validatePreferences(next),generation=authGeneration;if(preferencesBusy)throw Error('Wait for preferences to save.');preferencesBusy=true;try{if(multiUser){const data=await getAPI('/api/preferences','POST',checked);if(generation!==authGeneration)return;preferences=validatePreferences(data.preferences);}else{preferences=checked;save();}notifyUser('Preferences saved.');}finally{if(generation===authGeneration)preferencesBusy=false;}}
-function wizardPool(w=wizard){const settings=w?.pool||{};if(settings.fixed)return settings.fixed;return {excluded:roster.filter(c=>{const p=championPref(c.key);return settings.respectDisabled&&p.disabled||settings.ownedOnly&&p.ownership==='unowned'}).map(c=>c.key),start:settings.start??null};}
+function wizardPool(w=wizard){const settings=w?.pool||{};if(settings.fixed)return settings.fixed;return {excluded:roster.filter(c=>(settings.respectDisabled||settings.ownedOnly)&&championDisabled(c.key)).map(c=>c.key),start:settings.start??null};}
 function poolPreview(w=wizard){try{return normalizePool(wizardPool(w),roster);}catch{return null;}}
 
 async function refreshCloud(){
@@ -179,30 +180,54 @@ function wizardSettings(w){
   const eligible=roster.filter(c=>!(wizardPool(w).excluded||[]).includes(c.key));
   return `<div class="qol-settings"><label>Challenge name<input id="challenge-name" maxlength="80" value="${esc(w.name)}"></label>
   ${preferences.presets.length?'<label>Load saved preset<select id="preset-select">'+selectOptions([['','Choose a preset'],...preferences.presets.map((p,i)=>[i,p.name])],'')+'</select></label>':''}
-  <div class="setting-group"><h3>Champion pool</h3>${fixed?'<p class="small">Using the original challenge pool.</p><button class="ghost" id="reset-pool">Use full roster instead</button>':`<label class="inline-check"><input id="exclude-disabled" type="checkbox" ${w.pool.respectDisabled?'checked':''}> Exclude my disabled champions</label><label class="inline-check"><input id="exclude-unowned" type="checkbox" ${w.pool.ownedOnly?'checked':''}> Exclude champions marked not owned (unknown champions remain)</label><button class="ghost" data-act="champions">Manage my champion preferences</button>`}
+  <div class="setting-group"><h3>Champion pool</h3>${fixed?'<p class="small">Using the original challenge pool.</p><button class="ghost" id="reset-pool">Use full roster instead</button>':`<label class="inline-check"><input id="exclude-disabled" type="checkbox" ${w.pool.respectDisabled||w.pool.ownedOnly?'checked':''}> Exclude disabled champions</label><button class="ghost" data-act="champions">My champions</button>`}
   <label>Starting champion<select id="starting-champion">${selectOptions([['','First alphabetically'],...eligible.map(c=>[c.key,c.name])],fixed?.start??w.pool.start??'')}</select></label><p class="small">The roster wraps back to A after Z so every eligible champion is included.</p>
   <p class="${preview?'small':'error-text'}">${preview?preview.roster.length+' eligible champions · '+preview.pool.excluded.length+' excluded':'Select at least one eligible champion.'}</p>${preview?'<details class="pool-preview"><summary>Preview eligible roster</summary><div class="pool-list">'+preview.roster.map(c=>'<span>'+esc(c.name)+'</span>').join('')+'</div></details>':''}</div></div>`;
 }
 function bindWizardSettings(w){
   const name=$('#challenge-name');if(name)name.oninput=()=>{w.name=name.value};
-  const presets=$('#preset-select');if(presets)presets.onchange=()=>{if(presets.value==='')return;const p=preferences.presets[Number(presets.value)];if(p){Object.assign(w,p.rules,{roles:[...p.rules.roles],pool:{...p.pool}});if(!poolPreview(w))w.pool.start=null;renderWizard()}};
+  const presets=$('#preset-select');if(presets)presets.onchange=()=>{if(presets.value==='')return;const p=preferences.presets[Number(presets.value)];if(p){Object.assign(w,p.rules,{roles:[...p.rules.roles],pool:{...p.pool,respectDisabled:Boolean(p.pool.respectDisabled||p.pool.ownedOnly),ownedOnly:false}});if(!poolPreview(w))w.pool.start=null;renderWizard()}};
   const reset=$('#reset-pool');if(reset)reset.onclick=()=>{w.pool={respectDisabled:false,ownedOnly:false,start:null};renderWizard()};
-  for(const [id,key] of [['exclude-disabled','respectDisabled'],['exclude-unowned','ownedOnly']]){const el=$('#'+id);if(el)el.onchange=()=>{w.pool[key]=el.checked;if(!poolPreview(w))w.pool.start=null;renderWizard()};}
+  const exclude=$('#exclude-disabled');if(exclude)exclude.onchange=()=>{w.pool.respectDisabled=exclude.checked;w.pool.ownedOnly=false;if(!poolPreview(w))w.pool.start=null;renderWizard()};
   const start=$('#starting-champion');if(start)start.onchange=()=>{(w.pool.fixed||w.pool).start=start.value?Number(start.value):null;renderWizard()};
 }
 function championsDialog(){
   if(!roster.length){toast('Wait for the champion roster to load.');return;}
-  const draft=structuredClone(preferences),generation=authGeneration;
-  let query='',ownership='all',availability='all',role='all';
-  openDialog(dialogHeading('My champions')+`<p class="muted">Mark ownership, disable champions and assign your preferred role tags. These are manual preferences, not Riot-verified inventory. They affect new challenges only when enabled in challenge settings.</p><div class="qol-filter"><input id="champ-pref-search" class="search" placeholder="Search champions" aria-label="Search champions"><select id="champ-pref-ownership" aria-label="Ownership">${selectOptions([['all','All ownership'],['owned','Owned'],['unowned','Not owned'],['unknown','Unknown']],'all')}</select><select id="champ-pref-enabled" aria-label="Availability">${selectOptions([['all','All availability'],['enabled','Enabled'],['disabled','Disabled']],'all')}</select><select id="champ-pref-role" aria-label="Role tag">${selectOptions([['all','Any role tag'],...ROLES.map(r=>[r.id,r.label])],'all')}</select></div><p class="small" id="champ-pref-count"></p><div class="champ-pref-list" id="champ-pref-list"></div><p class="error-text" id="pref-error"></p><button class="primary" id="champ-pref-save">Save champion preferences</button>`);
-  function draw(){
-    const list=roster.filter(c=>{const p=draft.champions[c.key]||{ownership:'unknown',disabled:false,roles:[]};return c.name.toLowerCase().includes(query.toLowerCase())&&(ownership==='all'||p.ownership===ownership)&&(availability==='all'||p.disabled===(availability==='disabled'))&&(role==='all'||p.roles.includes(role))});
-    $('#champ-pref-count').textContent=list.length+' / '+roster.length+' champions';
-    $('#champ-pref-list').innerHTML=list.map(c=>{const p=draft.champions[c.key]||{ownership:'unknown',disabled:false,roles:[]};return `<article class="champ-pref-row" data-pref-key="${c.key}"><div class="champ-pref-name"><img loading="lazy" src="${asset(c)}" alt=""><strong>${esc(c.name)}</strong></div><label>Ownership<select data-field="ownership">${selectOptions([['unknown','Unknown'],['owned','Owned'],['unowned','Not owned']],p.ownership)}</select></label><label class="inline-check"><input type="checkbox" data-field="disabled" ${p.disabled?'checked':''}> Disabled</label><div class="role-tags" aria-label="Role tags for ${esc(c.name)}">${ROLES.map(r=>'<label class="inline-check"><input type="checkbox" data-role="'+r.id+'" '+(p.roles.includes(r.id)?'checked':'')+'> '+r.label+'</label>').join('')}</div></article>`;}).join('')||'<p class="muted">No matching champions.</p>';
-    $('#champ-pref-list').querySelectorAll('[data-pref-key]').forEach(row=>{const key=row.dataset.prefKey;row.onchange=()=>{const p={ownership:row.querySelector('[data-field="ownership"]').value,disabled:row.querySelector('[data-field="disabled"]').checked,roles:[...row.querySelectorAll('[data-role]:checked')].map(el=>el.dataset.role)};draft.champions[key]=p;};});
+  const generation=authGeneration,disabled=new Set(roster.filter(c=>championDisabled(c.key)).map(c=>c.key));
+  let query='',saving=false;
+  openDialog(dialogHeading('My champions')+`<div class="champ-picker">
+    <p class="muted">Tap a champion to enable or disable it.</p>
+    <div class="champ-picker-toolbar"><div class="champ-picker-bulk"><button class="ghost" id="champ-enable-all" type="button">Enable all</button><button class="ghost" id="champ-disable-all" type="button">Disable all</button></div><input id="champ-pref-search" class="search" type="search" placeholder="Search champions" aria-label="Search champions"></div>
+    <div class="champ-picker-summary" id="champ-pref-count" aria-live="polite"></div>
+    <div class="champ-pref-list" id="champ-pref-list" aria-label="Champion roster"></div>
+    <div class="champ-picker-footer"><p class="error-text" id="pref-error" role="alert"></p><button class="primary" id="champ-pref-save" type="button">Save changes</button></div>
+  </div>`);
+  const grid=$('#champ-pref-list'),enableAll=$('#champ-enable-all'),disableAll=$('#champ-disable-all'),saveButton=$('#champ-pref-save');
+  function updateCount(){
+    $('#champ-pref-count').innerHTML='<span class="win">'+(roster.length-disabled.size)+' enabled</span><span class="muted">'+disabled.size+' disabled</span>';
+    enableAll.disabled=saving||disabled.size===0;disableAll.disabled=saving||disabled.size===roster.length;
   }
-  $('#champ-pref-search').oninput=e=>{query=e.target.value;draw()};$('#champ-pref-ownership').onchange=e=>{ownership=e.target.value;draw()};$('#champ-pref-enabled').onchange=e=>{availability=e.target.value;draw()};$('#champ-pref-role').onchange=e=>{role=e.target.value;draw()};
-  $('#champ-pref-save').onclick=async()=>{if(generation!==authGeneration||preferencesBusy)return;const b=$('#champ-pref-save');b.disabled=true;try{await savePreferences(draft);if(generation!==authGeneration)return;modal.close();if(wizard&&!poolPreview(wizard))wizard.pool.start=null;render()}catch(e){if(generation===authGeneration)$('#pref-error').textContent=e.message}finally{b.disabled=false;}};draw();
+  function draw(focusKey=null){
+    const list=roster.filter(c=>c.name.toLowerCase().includes(query.toLowerCase()));
+    const scrollTop=grid.scrollTop;
+    grid.innerHTML=list.map(c=>{const enabled=!disabled.has(c.key);return `<button type="button" class="champ-picker-tile ${enabled?'enabled':'excluded'}" data-pref-key="${c.key}" aria-pressed="${enabled}" aria-label="${esc(c.name)}" title="${esc(c.name)} · ${enabled?'Enabled':'Disabled'}"><span class="champ-picker-portrait"><img loading="lazy" src="${asset(c)}" alt=""><span class="champ-picker-mark" aria-hidden="true">${enabled?'✓':'×'}</span></span><span class="champ-picker-name">${esc(c.name)}</span></button>`;}).join('')||'<p class="muted champ-picker-empty">No matching champions.</p>';
+    grid.scrollTop=scrollTop;
+    grid.querySelectorAll('[data-pref-key]').forEach(tile=>{const key=Number(tile.dataset.prefKey);tile.onclick=()=>{if(saving)return;disabled.has(key)?disabled.delete(key):disabled.add(key);draw(key)};if(key===focusKey)tile.focus({preventScroll:true});});
+    updateCount();
+  }
+  $('#champ-pref-search').oninput=e=>{query=e.target.value;grid.scrollTop=0;draw()};
+  enableAll.onclick=()=>{if(saving)return;disabled.clear();draw()};
+  disableAll.onclick=()=>{if(saving)return;roster.forEach(c=>disabled.add(c.key));draw()};
+  saveButton.onclick=async()=>{
+    if(generation!==authGeneration||preferencesBusy||saving)return;
+    saving=true;saveButton.disabled=true;saveButton.textContent='Saving…';updateCount();
+    // Keep the existing API shape for compatibility, but persist only disabled champions.
+    const champions=Object.fromEntries([...disabled].map(key=>[key,{ownership:'unknown',disabled:true,roles:[]}]));
+    try{await savePreferences({...preferences,champions});if(generation!==authGeneration)return;modal.close();if(wizard&&!poolPreview(wizard)&&!wizard.pool.fixed)wizard.pool.start=null;render()}
+    catch(e){if(generation===authGeneration)$('#pref-error').textContent=e.message}
+    finally{saving=false;saveButton.disabled=false;saveButton.textContent='Save changes';if(generation===authGeneration&&$('#champ-pref-count'))updateCount()}
+  };
+  draw();
 }
 function preferencesDialog(){
   const generation=authGeneration;
