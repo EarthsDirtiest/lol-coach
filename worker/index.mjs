@@ -1,3 +1,4 @@
+import {multiplayerRoute,readLobby} from './multiplayer.mjs';
 import {createChallenge,validateRules,validatePreferences,changeChallenge,restartChallenge,evaluate,stateOf} from '../engine.js';
 import {HttpError,riotClient} from './riot.mjs';
 import {supabaseStore} from './store.mjs';
@@ -36,7 +37,7 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Methods':'GET, POST, DELETE, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Max-Age':'600'}});
         }
         const url=new URL(request.url),path=url.pathname,method=request.method;
-        if(path==='/api/config'&&method==='GET')return json(publicAuthConfig(env));
+        if(path==='/api/config'&&method==='GET')return json({...publicAuthConfig(env),...(optimized(env)?{multiplayer:true}:{})});
         const multi=authEnabled(env);
         let ownerId=null,user=null;
         if(multi){user=await verifyUser(request,env,fetcher);ownerId=user.id;}else await authorized(request,env);
@@ -58,6 +59,10 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           }
         }
         const riot=riotFactory(env,fetcher,opt?preStore:null);
+        if(path==='/api/lobbies'||path.startsWith('/api/lobbies/')){
+          if(!multi||!opt)throw new HttpError(503,'Multiplayer requires authenticated cloud tracking.');
+          const result=await multiplayerRoute({path,method,store,riot,owner:ownerId,readBody:()=>body(request),clock,opt});return json(result.data,result.status||200);
+        }
         if(path==='/api/admin'&&method==='GET'){
           if(!opt||!isAdmin(env,ownerId))throw new HttpError(403,'Administrator access required.');
           return json(await store.adminStats());
@@ -119,6 +124,7 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
         const match=path.match(/^\/api\/challenges\/([^/]+)(\/sync|\/manage)?$/);
         if(match&&uuid.test(match[1])){
           const row=await store.get(match[1]);if(!row)throw new HttpError(404,'Challenge not found.');
+          if(row.lobby_id||row.challenge.lobbyId)throw new HttpError(409,'Manage multiplayer challenges through their lobby.');
           if(match[2]==='/manage'&&method==='POST'){
             const input=await body(request),now=clock();
             if(input.action==='restart'){
@@ -152,7 +158,7 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
         const store=storeFactory(env,fetcher);
         if(opt&&Number.isFinite(scheduledTime)){const date=new Date(scheduledTime);if(date.getUTCHours()===3&&date.getUTCMinutes()===0)await store.prune();}
         const row=await store.due(now);
-        if(row)await syncRow(store,riotFactory(env,fetcher,opt?store:null),row,now,{opt});
+        if(row){await syncRow(store,riotFactory(env,fetcher,opt?store:null),row,now,{opt});if(row.lobby_id&&row.owner_id)await readLobby(store,row.lobby_id,row.owner_id);}
       })());
     }
   };

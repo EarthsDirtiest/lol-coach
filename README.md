@@ -74,7 +74,7 @@ For local Worker development, copy non-secret origin settings as appropriate and
 - Matches begun before the campaign, wrong champion/queue/role, remakes and early-termination games do not count.
 - Match IDs are deduplicated and sorted by end time; processing replays from the whole imported history to reconcile delayed matches.
 - No historical matches from before campaign start, no manual match editing. Existing challenge rules cannot be altered.
-- No multiplayer, trophies, achievements or Jokers.
+- Multiplayer is available on the authenticated cloud backend. Trophies, achievements and Jokers are not included yet.
 
 The cloud API takes only account lookup and validated rules on creation. It chooses the roster, patch, start time and match results itself. The database uses optimistic revisions to prevent overlapping sync requests from overwriting one another. Only the API can write progress. The original Node proxy remains available for local mode.
 
@@ -130,3 +130,14 @@ Before deploying this release, apply `supabase/quality-of-life.sql` to the exist
 - Challenge progress and match activity: individual attempts, wins/losses, win rates, eligible play time, completed/skipped/remaining counts, detailed rejection reasons, and activity filters. Existing automatic retry/backoff and deduplication are unchanged. Session notifications surface new completions, sync errors, and actions while the app is open.
 - Profile: default role/mode, named rule presets, and bug reports. Reports are available in the private admin dashboard. New tables are service-role-only, with RLS enabled. No account data may be modified by a different signed-in user.
 - `npm test` includes new engine, lifecycle, authorization, preferences, and bug-report tests. Live Riot services and actual match histories still require end-to-end testing with user accounts.
+
+
+## Multiplayer (private lobbies)
+
+Apply `supabase/multiplayer.sql` once, then deploy the updated Cloudflare Worker and frontend. Requires authenticated cloud tracking and the optimization migration. No additional hosting or client secrets are required.
+
+- Open **Multiplayer** on the home screen (or choose Multiplayer in Start challenge). Create a Race or Co-op A–Z lobby and configure the normal challenge rules, including the shared roster and optional starting champion.
+- Share the private 12-character invite code. Up to eight players with their own linked Riot accounts can join; two or more players must mark ready before the host starts. Rules and the roster are frozen on creation, and every collector starts at the same server timestamp.
+- **Race:** each player completes the same roster independently; standings use completed champions and verified match completion times. The race remains active until everyone finishes or forfeits. **Co-op:** verified games from all active members contribute to one ordered roster; duplicate same-champion games are counted only once. The team completes the challenge together.
+- This is not a League party creator: players may queue separately or together. No individual champion skips or restarts are permitted in multiplayer; host exclusions apply to everyone. Players see a warning before readying if the roster contains their disabled champions. Leaving an active run forfeits that player; existing verified contributions remain.
+- Private lobby records are accessible only to the server role, and lobby membership/host permissions are checked in transactional RPCs. The Worker never returns other players’ PUUIDs, email addresses, or raw match histories. Existing solo runs remain separate. The lobby UI polls every 20 seconds; Riot match ingestion uses the existing backoff and cache. No client-submitted results count.

@@ -20,6 +20,12 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
   const rpc=(name,args={})=>request({},'POST',args,'rpc/'+name);
   return {
     optimization:opt,
+    async lobbyList(){return rpc('odyssey_lobby_list',{p_owner:ownerId})},
+    async lobbySnapshot(id,owner=ownerId){return rpc('odyssey_lobby_snapshot',{p_owner:owner,p_id:id})},
+    async lobbyAction(action,{id=null,code=null,config=null,ready=null}={},owner=ownerId){
+      const result=await rpc('odyssey_lobby_action',{p_owner:owner,p_action:action,p_id:id,p_code:code,p_config:config,p_ready:ready});
+      if(result?.error)throw new HttpError(result.status||409,result.error);return result;
+    },
     async permit(region){return rpc('odyssey_riot_permit',{p_region:region})},
     async block(region,seconds){return rpc('odyssey_riot_block',{p_region:region,p_seconds:seconds})},
     async claimMatch(region,id,token){return rpc('odyssey_cache_claim',{p_region:region,p_match:id,p_token:token})},

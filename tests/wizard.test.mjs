@@ -30,7 +30,7 @@ function appHarness(source,preferences){
   const context={...engine,document:doc,location:{hostname:'localhost',origin:'http://localhost'},localStorage:storage,sessionStorage:{getItem:()=>null,setItem(){}},crypto:globalThis.crypto,URLSearchParams,URL,AbortSignal,fetch:async url=>Response.json(String(url).includes('versions.json')?['test']:{ids:[]}),setInterval(){},setTimeout(){},clearTimeout(){},confirm:()=>true,console};
   vm.runInNewContext(source.replace(/^import .*?from '\.\/engine\.js(?:\?[^']*)?';\s*/,''),context);
   function button(key,value){const b=buttons.find(b=>b.dataset[key]===value);assert.ok(b,'Missing '+key+': '+value);return b}
-  return {root,element:selector=>doc.querySelector(selector),button,act:value=>button('act',value).click(),choose:value=>button('choice',value).click(),saved:()=>JSON.parse(data.get('rift-odyssey.v1'))};
+  return {root,run:code=>vm.runInNewContext(code,context),element:selector=>doc.querySelector(selector),button,act:value=>button('act',value).click(),choose:value=>button('choice',value).click(),saved:()=>JSON.parse(data.get('rift-odyssey.v1'))};
 }
 test('four-step wizard retains settings, blocks invalid selections and launches with original rules',async()=>{
   const source=await readFile(new URL('../app.js',import.meta.url),'utf8'), h=appHarness(source);
@@ -81,4 +81,17 @@ test('legacy not-owned champions are disabled and the wizard uses the simplified
  assert.doesNotMatch(h.root.innerHTML,/exclude-unowned/);
  const exclude=h.element('#exclude-disabled');exclude.checked=true;exclude.onchange();assert.match(h.root.innerHTML,/1 eligible champions · 1 excluded/);
  await h.act('next');await h.act('launch');assert.deepEqual(h.saved().challenges[0].roster.map(c=>c.key),[103]);
+});
+
+
+test('authenticated multiplayer wizard creates a co-op lobby and uses ready/start/sync actions',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ h.run(`multiUser=true;optimizationActive=true;authSession={user:{id:'test'}};accessState='approved';cloud=true;qolReady=true;
+ let calls=[];let mockLobby={id:'lobby-test',name:'A–Z Challenge',mode:'coop',status:'waiting',code:'ABCD12345678',host:true,ready:false,forfeited:false,players:[{name:'Test',tag:'EUW',you:true,host:true,ready:false},{name:'Friend',tag:'EUW',ready:true}],roster,patch,rules:{mode:'ranked',roles:['JUNGLE'],condition:'wins',target:1}};
+ getAPI=async(path,method,payload)=>{calls.push({path,method,payload});if(path==='/api/lobbies'&&method==='POST')return mockLobby;if(path.endsWith('/ready')){mockLobby={...mockLobby,ready:true,players:mockLobby.players.map(p=>({...p,ready:true}))};return mockLobby;}if(path.endsWith('/start')){mockLobby={...mockLobby,status:'active',code:null,team:{completed:0,wins:0,losses:0,attempts:0,current:{...roster[0],wins:0,attempts:0}},players:mockLobby.players.map(p=>({...p,contribution:{games:0,wins:0}}))};return mockLobby;}if(path.endsWith('/sync'))return mockLobby;throw Error('Unexpected request '+path);};render();`);
+ await h.act('start');assert.equal(h.button('choice','multi').disabled,false);await h.choose('multi');await h.choose('coop');await h.act('next');await h.choose('az');await h.act('next');await h.act('next');assert.match(h.root.innerHTML,/Multiplayer · Co-op/);assert.match(h.root.innerHTML,/Create lobby/);
+ await h.act('launch');assert.match(h.root.innerHTML,/ABCD12345678/);assert.equal(h.button('act','mp-start').disabled,true);
+ await h.act('mp-ready');assert.equal(h.button('act','mp-start').disabled,false);await h.act('mp-start');assert.match(h.root.innerHTML,/Shared progress/);assert.match(h.root.innerHTML,/Aatrox/);await h.act('mp-sync');
+ assert.equal(h.run('calls[0].payload.mode'),'coop');assert.equal(h.run('calls.at(-1).path'),'/api/lobbies/lobby-test/sync');
 });

@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check app.js && node --check server.mjs && node --check engine.js && node --check worker/index.mjs && node --check worker/riot.mjs && node --check worker/sync.mjs && node --check worker/store.mjs && node --check worker/auth.mjs && node --check worker/optimization.mjs"
+    "check": "node --check app.js && node --check server.mjs && node --check engine.js && node --check worker/index.mjs && node --check worker/riot.mjs && node --check worker/sync.mjs && node --check worker/store.mjs && node --check worker/auth.mjs && node --check worker/optimization.mjs && node --check worker/multiplayer.mjs"
   },
   "engines": {
     "node": ">=22"
