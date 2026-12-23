@@ -45,6 +45,67 @@ export function normalizePool(options={},roster){
   const i=start===null?0:included.findIndex(c=>c.key===start);
   return {roster:[...included.slice(i),...included.slice(0,i)],pool:{excluded,start}};
 }
+export const BINGO_PATTERNS=[
+ {id:'classic',label:'Classic Bingo',description:'Complete any row, column or diagonal.'},
+ {id:'double',label:'Double Bingo',description:'Complete any two different lines.'},
+ {id:'corners',label:'Four Corners',description:'Complete all four corners.'},
+ {id:'cross',label:'Cross',description:'Complete both diagonals.'},
+ {id:'blackout',label:'Blackout',description:'Complete every square.'}
+];
+export const BINGO_DEFAULT={size:5,pattern:'classic',layout:'randomized',joker:false};
+export const BINGO_JOKER_WINS=3;
+export const BINGO_NAME='Champion Bingo';
+export function validateBingo(input={}){
+ if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid bingo settings.');
+ const {size=5,pattern='classic',layout='randomized',joker=false}=input;
+ if(![3,4,5].includes(size)||!BINGO_PATTERNS.some(p=>p.id===pattern)||!['shared','randomized'].includes(layout)||typeof joker!=='boolean')throw Error('Select a valid board size, bingo pattern and layout.');
+ return {size,pattern,layout,joker};
+}
+export function shuffleRoster(roster,random=Math.random){const items=[...roster];for(let i=items.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[items[i],items[j]]=[items[j],items[i]];}return items;}
+export function eligibleBingoPool(roster,pool={},preferences={}){
+ const excluded=championList(pool.excluded,new Set(roster.map(c=>c.key)));
+ const disabled=preferences.champions||{};
+ return normalizePool({excluded:[...new Set([...excluded,...roster.filter(c=>disabled[c.key]?.disabled||disabled[c.key]?.ownership==='unowned').map(c=>c.key)])]},roster);
+}
+export function bingoLines(size){
+ const indexes=Array.from({length:size},(_,i)=>i),lines=[];
+ for(const row of indexes)lines.push(indexes.map(col=>row*size+col));
+ for(const col of indexes)lines.push(indexes.map(row=>row*size+col));
+ lines.push(indexes.map(i=>i*size+i),indexes.map(i=>i*size+(size-1-i)));
+ return lines;
+}
+function bingoGoal(slots,bingo){
+ const {size,pattern}=bingo,done=i=>slots[i]?.completedAt!=null,lines=bingoLines(size),complete=lines.filter(line=>line.every(done));
+ const corners=[0,size-1,size*(size-1),size*size-1],cross=[...new Set(lines.slice(-2).flat())],all=slots.map((_,i)=>i);
+ let winning=[],sets=lines;
+ if(pattern==='classic')winning=complete[0]||[];
+ if(pattern==='double'){sets=lines.flatMap((line,i)=>lines.slice(i+1).map(other=>[...new Set([...line,...other])]));if(complete.length>=2)winning=[...new Set([...complete[0],...complete[1]])];}
+ if(pattern==='corners'||pattern==='cross'||pattern==='blackout'){sets=[pattern==='corners'?corners:pattern==='cross'?cross:all];if(sets[0].every(done))winning=sets[0];}
+ const remaining=Math.min(...sets.map(set=>set.filter(i=>!done(i)).length));
+ return {finished:winning.length>0,winningCells:winning,lineCount:complete.length,toBingo:remaining};
+}
+export function evaluateBingo(challenge){
+ const bingo=validateBingo(challenge.bingo),slots=challenge.roster.map(c=>({...c,wins:0,losses:0,attempts:0,duration:0,completedAt:null,skippedAt:null,joker:false,matches:[]}));
+ const byKey=new Map(slots.map(s=>[s.key,s])),activity=[],jokerChampions=new Set();let ignored=0,completedAt=null,jokerUsed=false;
+ const events=[...Object.values(challenge.matches||{}).map(m=>({at:m.end,m})),...(challenge.jokerClaim?[{at:challenge.jokerClaim.at,claim:challenge.jokerClaim}]:[])].sort((a,b)=>a.at-b.at||(a.m&&!b.m?-1:!a.m&&b.m?1:0)||(a.m&&b.m?(a.m.start-b.m.start||a.m.id.localeCompare(b.m.id)):0));
+ for(const event of events){
+  if(completedAt!==null)break;
+  if(event.claim){const slot=byKey.get(event.claim.key);if(bingo.joker&&!jokerUsed&&jokerChampions.size>=BINGO_JOKER_WINS&&slot&&slot.completedAt===null){slot.completedAt=event.at;slot.joker=true;jokerUsed=true;}else if(bingo.joker&&!jokerUsed&&jokerChampions.size>=BINGO_JOKER_WINS&&slot){/* A late verified match can fill the chosen tile first; the joker remains spent. */jokerUsed=true;}}
+  else{
+   const m=event.m,slot=byKey.get(m.championId);let reason=matchReason(m,challenge);
+   if(!reason&&!slot){if(bingo.joker&&m.win&&!jokerChampions.has(m.championId)&&jokerChampions.size<BINGO_JOKER_WINS){jokerChampions.add(m.championId);activity.push({...m,eligible:true,reason:'Joker progress'});}else reason='Champion is not on your bingo board';if(!reason)continue;}
+   if(!reason&&slot.completedAt!==null)reason='Square already complete';
+   if(reason){ignored++;activity.push({...m,eligible:false,reason});continue;}
+   slot.attempts++;slot.wins+=Number(m.win);slot.losses+=Number(!m.win);slot.duration+=Number(m.duration)||0;slot.matches.push(m.id);
+   activity.push({...m,eligible:true,reason:m.win?'Square completed':'Loss — try again'});
+   if(m.win)slot.completedAt=m.end;
+  }
+  if(bingoGoal(slots,bingo).finished)completedAt=event.at;
+ }
+ const goal=bingoGoal(slots,bingo),completed=slots.filter(s=>s.completedAt!==null).length;
+ return {...goal,slots,index:completed,current:null,completed,skipped:0,remaining:slots.length-completed,ignored,completedAt,jokerWins:jokerChampions.size,jokerUsed,jokerAvailable:bingo.joker&&!jokerUsed&&!goal.finished&&jokerChampions.size>=BINGO_JOKER_WINS,
+ wins:slots.reduce((a,s)=>a+s.wins,0),losses:slots.reduce((a,s)=>a+s.losses,0),attempts:slots.reduce((a,s)=>a+s.attempts,0),duration:slots.reduce((a,s)=>a+s.duration,0),activity:activity.reverse()};
+}
 export function validatePreferences(input={}){
   if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid preferences.');
   const mode=input.mode??'ranked',role=input.role??'JUNGLE';
@@ -61,12 +122,17 @@ export function validatePreferences(input={}){
   if(!Array.isArray(presets)||presets.length>15)throw Error('Save up to 15 presets.');
   return {mode,role,champions,presets:presets.map(p=>{validateRules(p.rules);return {name:cleanName(p.name),rules:{mode:p.rules.mode,roles:p.rules.roles,condition:p.rules.condition,target:p.rules.target},pool:{respectDisabled:Boolean(p.pool?.respectDisabled),ownedOnly:Boolean(p.pool?.ownedOnly),start:Number.isInteger(p.pool?.start)?p.pool.start:null}};})};
 }
-export function createChallenge({rules, roster, account, patch, name=DEFAULT_NAME, pool={}, now=Date.now(), id=globalThis.crypto.randomUUID()}) {
+export function createChallenge({rules, roster, account, patch, name, pool={}, type='az', bingo, preferences={}, now=Date.now(), id=globalThis.crypto.randomUUID(), random=Math.random}) {
   validateRules(rules);
   if (!account?.puuid || !account?.region) throw Error('Connect a Riot account first.');
   if (!roster?.length) throw Error('The champion roster is unavailable.');
-  const normalized=normalizePool(pool,roster);
-  return { id, type:'az', name:cleanName(name), status:'active', account:{...account}, patch, startedAt:now, rules:{...rules,roles:[...rules.roles]}, roster:normalized.roster, pool:normalized.pool, matches:{}, pauses:[], skips:[], lastSync: null };
+  if(!['az','bingo'].includes(type))throw Error('Select a valid challenge type.');
+  const normalized=type==='bingo'?eligibleBingoPool(roster,pool,preferences):normalizePool(pool,roster);
+  const settings=type==='bingo'?validateBingo(bingo):null;
+  if(settings&&(rules.condition!=='wins'||rules.target!==1))throw Error('Bingo squares require one victory.');
+  if(settings&&normalized.roster.length<settings.size**2)throw Error('Not enough enabled champions for this board. Choose a smaller board or enable more champions.');
+  const board=settings?shuffleRoster(normalized.roster,random).slice(0,settings.size**2):normalized.roster;
+  return { id, type, name:cleanName(name??(settings?BINGO_NAME:DEFAULT_NAME)),...(settings?{bingo:settings}:{}), status:'active', account:{...account}, patch, startedAt:now, rules:{...rules,roles:[...rules.roles]}, roster:board, pool:normalized.pool, matches:{}, pauses:[], skips:[], lastSync: null };
 }
 export function matchReason(m,challenge){
   if(!m||typeof m.id!=='string'||!m.id||!Number.isFinite(m.start)||!Number.isFinite(m.end)||m.end<m.start||typeof m.win!=='boolean'||!Number.isInteger(m.championId))return 'Incomplete match data';
@@ -84,6 +150,7 @@ export function mergeMatches(challenge, entries) {
   return {...challenge, matches};
 }
 export function evaluate(challenge) {
+  if(challenge.type==='bingo')return evaluateBingo(challenge);
   const slots = challenge.roster.map(c => ({...c, wins:0, losses:0, attempts:0, duration:0, completedAt:null, skippedAt:null, matches:[]}));
   let index=0, ignored=0, lastCompletion=challenge.startedAt;
   const events=[...Object.values(challenge.matches||{}).map(m=>({at:m.end,m})),...(challenge.skips||[]).map(s=>({at:s.at,s}))].sort((a,b)=>a.at-b.at||(a.m&&!b.m?-1:!a.m&&b.m?1:0)||(a.m&&b.m?(a.m.start-b.m.start||a.m.id.localeCompare(b.m.id)):0));
@@ -118,7 +185,12 @@ export function changeChallenge(challenge,input,now=Date.now()){
       if(status==='active')throw Error('Challenge is already active.');
       return {...c,status:'active',pauses:(c.pauses||[]).map(p=>p.end===null?{...p,end:now}:p)};
     }
+    case 'joker':{
+      if(c.type!=='bingo'||status!=='active'||!p.jokerAvailable||c.jokerClaim||!p.slots.some(s=>s.key===input.key&&s.completedAt===null))throw Error('Earn your joker first and choose an unfinished square.');
+      return {...c,jokerClaim:{key:input.key,at:now}};
+    }
     case 'skip':{
+      if(c.type==='bingo')throw Error('Bingo squares cannot be skipped.');
       if(status!=='active'||!p.current||input.key!==p.current.key||input.reason!=='unowned')throw Error('Only the current champion can be skipped as not owned. Refresh and retry.');
       return {...c,skips:[...(c.skips||[]),{key:p.current.key,at:now,reason:'unowned'}]};
     }
@@ -126,7 +198,7 @@ export function changeChallenge(challenge,input,now=Date.now()){
   }
 }
 export function restartChallenge(c,now=Date.now(),id=globalThis.crypto.randomUUID()){
-  return {...c,id,startedAt:now,status:'active',matches:{},pauses:[],skips:[],lastSync:null};
+  const {jokerClaim,...original}=c;return {...original,id,startedAt:now,status:'active',matches:{},pauses:[],skips:[],lastSync:null};
 }
 export function normalizeMatch(raw, puuid) {
   const p = raw?.info?.participants?.find(p=>p.puuid===puuid);

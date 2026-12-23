@@ -118,7 +118,7 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           const {roster,patch}=await riot.roster();
           const rules={mode:input.rules.mode,roles:input.rules.roles,condition:input.rules.condition,target:input.rules.target};
           const now=clock();let challenge;
-          try{challenge=createChallenge({rules,roster,patch,account,now,name:input.name,pool:input.pool});}catch(e){throw new HttpError(400,e.message)}
+          try{challenge=createChallenge({rules,roster,patch,account,now,name:input.name,pool:input.pool,type:input.type??'az',bingo:input.bingo,preferences:multi&&input.type==='bingo'?(await store.preferences())||{}:{}});}catch(e){throw new HttpError(400,e.message)}
           const row=await store.insert({id:challenge.id,challenge,revision:0,active:true,cursor:0,scan:null,next_sync:new Date(now).toISOString()});
           return json(publicChallenge(row,opt),201);
         }
@@ -135,7 +135,7 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
               return json(publicChallenge(created,opt),201);
             }
             let challenge;try{challenge=changeChallenge(row.challenge,input,now)}catch(e){throw new HttpError(400,e.message)}
-            const active=stateOf(challenge)==='active'&&!evaluate(challenge).finished;
+            const active=stateOf(challenge)==='active'&&(!evaluate(challenge).finished||input.action==='joker'&&Boolean(row.scan));
             const changes={challenge,active,cursor:row.cursor,scan:row.scan,next_sync:input.action==='resume'?new Date(now).toISOString():row.next_sync,sync_error:row.sync_error,idle_checks:row.idle_checks||0};
             const saved=await store.update(row,changes);
             if(!saved)throw new HttpError(409,'Challenge changed during synchronization. Refresh and retry.');

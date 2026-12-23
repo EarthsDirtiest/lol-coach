@@ -115,3 +115,19 @@ test('unlink confirmation warns of permanent deletion on switch and clears chall
  await h.element('#unlink-confirm').onclick();assert.equal(h.run('called'),true);assert.equal(h.run('account'),null);assert.match(h.root.innerHTML,/Challenges saved temporarily/);
  h.run('accountDialog()');assert.match(h.element('#modal-body').innerHTML,/Warning: connecting a different account permanently deletes/);assert.match(h.element('#modal-body').innerHTML,/name="confirmReset"/);
 });
+
+test('bingo wizard selects board size and winning pattern, excludes disabled champions, and renders the solo board',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ h.run(`roster=Array.from({length:14},(_,i)=>({id:'C'+(i+1),key:i+1,name:'Champion '+(i+1)}));preferences=validatePreferences({champions:{1:{ownership:'unowned',disabled:true,roles:[]}}});render();`);
+ await h.act('start');await h.choose('solo');await h.act('next');await h.choose('bingo');await h.act('next');assert.equal(h.button('act','next').disabled,true);
+ await h.choose('size:3');await h.choose('pattern:corners');await h.choose('joker:on');assert.equal(h.button('act','next').disabled,false);await h.act('next');assert.match(h.root.innerHTML,/3×3 · Four Corners/);await h.act('launch');
+ assert.equal(h.saved().challenges[0].type,'bingo');assert.equal(h.saved().challenges[0].roster.length,9);assert.ok(h.saved().challenges[0].roster.every(c=>c.key!==1));assert.match(h.root.innerHTML,/Your board/);assert.match(h.root.innerHTML,/Joker/);assert.equal((h.root.innerHTML.match(/class="bingo-tile /g)||[]).length,9);
+});
+
+test('bingo multiplayer wizard creates a race with chosen layout and board rules',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));await new Promise(resolve=>setImmediate(resolve));
+ h.run(`roster=Array.from({length:30},(_,i)=>({id:'C'+(i+1),key:i+1,name:'Champion '+(i+1)}));multiUser=true;optimizationActive=true;authSession={user:{id:'test'}};accessState='approved';cloud=true;qolReady=true;let request;getAPI=async(path,method,payload)=>{request=payload;return {id:'test',status:'waiting',type:'bingo',name:'Champion Bingo',bingo:payload.bingo,mode:'race',rules:payload.rules,roster,players:[{name:'Me',tag:'EUW',you:true,host:true,ready:false}],host:true,ready:false,code:'ABCD12345678',patch};};render();`);
+ await h.act('start');await h.choose('multi');await h.choose('race');await h.act('next');await h.choose('bingo');await h.act('next');await h.choose('size:4');await h.choose('layout:shared');await h.choose('pattern:double');await h.act('next');await h.act('launch');
+ assert.equal(h.run('request.type'),'bingo');assert.equal(h.run('request.bingo.size'),4);assert.equal(h.run('request.bingo.layout'),'shared');assert.equal(h.run('request.bingo.pattern'),'double');assert.match(h.root.innerHTML,/Draw boards &amp; start/);assert.match(h.root.innerHTML,/ABCD12345678/);
+});
