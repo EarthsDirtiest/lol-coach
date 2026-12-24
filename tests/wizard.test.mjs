@@ -104,7 +104,7 @@ test('first-time setup requires both choices, persists them, and preselects new 
  assert.match(h.root.innerHTML,/First-time setup/);assert.match(h.root.innerHTML,/id="finish-setup" disabled/);
  await h.choose('TOP');assert.match(h.root.innerHTML,/id="finish-setup" disabled/);
  await h.choose('draft');assert.doesNotMatch(h.root.innerHTML,/id="finish-setup" disabled/);
- await h.element('#finish-setup').onclick();assert.match(h.root.innerHTML,/Your journey awaits/);
+ await h.element('#finish-setup').onclick();assert.match(h.root.innerHTML,/Your challenges/);
  assert.equal(h.run('savedPrefs.role'),'TOP');assert.equal(h.run('savedPrefs.mode'),'draft');await h.act('start');assert.equal(h.run('wizard.roles[0]'),'TOP');assert.equal(h.run('wizard.mode'),'draft');
 });
 test('setup None and All are persisted and translate into distinct challenge role defaults',async()=>{
@@ -128,7 +128,7 @@ test('setup links Riot account through the original verified server flow and ret
  const submit=h.element('#account-form').onsubmit,event={preventDefault(){},currentTarget:{querySelector(){return {disabled:false,textContent:''}}}};
  await submit(event);assert.equal(h.element('#form-error').textContent,'Riot ID not found');assert.equal(h.run('account'),null);assert.equal(h.run('setupRole'),'ALL');
  h.run('fail=false');await submit(event);assert.equal(h.run('linkedPayload.name'),'RiotPlayer');assert.equal(h.run('linkedPayload.region'),'europe');assert.equal(h.run('account.gameName'),'RiotPlayer');assert.equal(h.element('#modal').open,false);assert.match(h.root.innerHTML,/Riot account linked/);assert.match(h.root.innerHTML,/RiotPlayer#EUW/);assert.equal(h.run('setupRole'),'ALL');assert.equal(h.run('setupMode'),'draft');
- await h.element('#finish-setup').onclick();assert.match(h.root.innerHTML,/Your journey awaits/);assert.equal(h.run('preferences.role'),'ALL');
+ await h.element('#finish-setup').onclick();assert.match(h.root.innerHTML,/Your challenges/);assert.equal(h.run('preferences.role'),'ALL');
 });
 test('unlink confirmation warns of permanent deletion on switch and clears challenge views only after success',async()=>{
  const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
@@ -153,4 +153,64 @@ test('bingo multiplayer wizard creates a race with chosen layout and board rules
  h.run(`roster=Array.from({length:30},(_,i)=>({id:'C'+(i+1),key:i+1,name:'Champion '+(i+1)}));multiUser=true;optimizationActive=true;authSession={user:{id:'test'}};accessState='approved';cloud=true;qolReady=true;let request;getAPI=async(path,method,payload)=>{request=payload;return {id:'test',status:'waiting',type:'bingo',name:'Champion Bingo',bingo:payload.bingo,mode:'race',rules:payload.rules,roster,players:[{name:'Me',tag:'EUW',you:true,host:true,ready:false}],host:true,ready:false,code:'ABCD12345678',patch};};render();`);
  await h.act('start');await h.choose('multi');await h.choose('race');await h.act('next');await h.choose('bingo');await h.act('next');await h.choose('size:4');await h.choose('layout:shared');await h.choose('pattern:double');await h.act('next');await h.act('launch');
  assert.equal(h.run('request.type'),'bingo');assert.equal(h.run('request.bingo.size'),4);assert.equal(h.run('request.bingo.layout'),'shared');assert.equal(h.run('request.bingo.pattern'),'double');assert.match(h.root.innerHTML,/Draw boards &amp; start/);assert.match(h.root.innerHTML,/ABCD12345678/);
+});
+
+
+test('first-time home has one obvious primary action and a way to explore before linking',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ h.run('account=null;render()');
+ assert.match(h.root.innerHTML,/Connect your Riot account/);
+ assert.match(h.button('act','connect').attrs,/class="primary"/);
+ assert.match(h.button('act','start').attrs,/class="ghost"/);
+ h.run("account={gameName:'Test',tagLine:'EUW',region:'europe',puuid:'test'};render()");
+ assert.equal((h.root.innerHTML.match(/data-act="start"/g)||[]).length,1);
+ assert.match(h.button('act','start').attrs,/class="primary"/);
+});
+
+test('disabled champions are excluded automatically from new A–Z runs, but full roster is selectable',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'),{champions:{266:{ownership:'unknown',disabled:true,roles:[]}}});
+ await h.act('start');await h.choose('solo');await h.act('next');await h.choose('az');await h.act('next');
+ assert.match(h.root.innerHTML,/1 eligible champions · 1 excluded/);
+ assert.match(h.root.innerHTML,/id="exclude-disabled" type="checkbox" checked/);
+ assert.match(h.root.innerHTML,/Completion: 1 win per champion/);
+ assert.match(h.root.innerHTML,/Optional: name, starting champion and presets/);
+ const exclude=h.element('#exclude-disabled');exclude.checked=false;exclude.onchange();
+ assert.match(h.root.innerHTML,/2 eligible champions · 0 excluded/);
+ await h.act('next');await h.act('launch');assert.deepEqual(h.saved().challenges[0].roster.map(c=>c.key),[266,103]);
+ assert.match(h.root.innerHTML,/You need 1 more win with Aatrox/);
+ assert.ok(h.root.innerHTML.indexOf('Match activity')<h.root.innerHTML.indexOf('Champion roster'));
+ assert.doesNotMatch(h.root.innerHTML,/class="champion current"/);
+ await h.act('roster-toggle');assert.match(h.root.innerHTML,/class="champion current"/);
+ await h.act('roster-toggle');assert.doesNotMatch(h.root.innerHTML,/class="champion current"/);
+ assert.match(h.root.innerHTML,/Manage challenge/);
+});
+
+test('linking a Riot account from overview preserves the wizard draft and rules',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));await new Promise(resolve=>setImmediate(resolve));
+ h.run("multiUser=true;authSession={user:{id:'test'}};accessState='approved';qolReady=true;account=null;getAPI=async(path,method,payload)=>{if(path==='/api/profile'&&method==='POST')return {account:{gameName:'Linked',tagLine:'EUW',region:'europe',puuid:'test'},outcome:'linked'};throw Error('Unexpected request');};globalThis.FormData=class{get(k){return {riotId:'Linked#EUW',region:'europe'}[k]}has(){return false}};render()");
+ await h.act('start');await h.choose('solo');await h.act('next');await h.choose('az');await h.act('next');await h.choose('mode:draft');await h.choose('count:3');await h.act('next');
+ assert.equal(h.button('act','launch').disabled,true);
+ await h.act('connect');
+ await h.element('#account-form').onsubmit({preventDefault(){},currentTarget:{querySelector(){return {disabled:false,textContent:''}}}});
+ assert.equal(h.run('view'),'wizard');assert.equal(h.run('wizard.step'),3);assert.equal(h.run('wizard.mode'),'draft');assert.equal(h.run('wizard.target'),3);
+ assert.match(h.root.innerHTML,/Linked#EUW/);assert.equal(h.button('act','launch').disabled,false);
+});
+
+test('co-op explicitly disables unsupported Bingo and keeps Race available',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));await new Promise(resolve=>setImmediate(resolve));
+ h.run("multiUser=true;optimizationActive=true;authSession={user:{id:'test'}};accessState='approved';render()");
+ await h.act('start');await h.choose('multi');await h.choose('coop');await h.act('next');assert.equal(h.button('choice','bingo').disabled,true);assert.match(h.root.innerHTML,/Go back and choose Race/);
+ await h.act('prev');await h.choose('race');await h.act('next');assert.equal(h.button('choice','bingo').disabled,false);
+});
+
+test('champion pool can filter disabled champions without changing the saved selection',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'),{champions:{266:{ownership:'unknown',disabled:true,roles:[]}}});
+ await h.act('champions');const grid=h.element('#champ-pref-list');
+ h.element('#champ-pref-filter').onchange({target:{value:'disabled'}});
+ assert.deepEqual(grid.tiles.map(t=>t.dataset.prefKey),['266']);
+ h.element('#champ-pref-filter').onchange({target:{value:'enabled'}});
+ assert.deepEqual(grid.tiles.map(t=>t.dataset.prefKey),['103']);
+ await h.element('#champ-pref-save').onclick();
+ assert.deepEqual(h.saved().preferences.champions,{266:{ownership:'unknown',disabled:true,roles:[]}});
 });
