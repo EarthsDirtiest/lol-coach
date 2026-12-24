@@ -29,7 +29,7 @@ for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},
   const ctx={...engine,document,location:{...site,origin:'https://'+site.hostname,hash:''},localStorage:storage(values),sessionStorage:storage(sessionValues),crypto:globalThis.crypto,URLSearchParams,URL,AbortSignal,fetch,FormData:class{constructor(el){this.values=el.values}get(k){return this.values[k]??null}has(k){return Object.hasOwn(this.values,k)}},mockSDK:{createClient(url,key){assert.equal(url,'https://test.supabase.co');assert.equal(key,'sb_publishable_test');return {auth}}},setInterval(){},setTimeout(fn){queueMicrotask(fn)},clearTimeout(){},confirm:()=>true,console};
   vm.runInNewContext(source,ctx);
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
-  await settle();assert.match(root.innerHTML,/Welcome back/);assert.doesNotMatch(root.innerHTML,/Backend URL/);assert.equal(calls.find(c=>c.url.endsWith('/api/config')).url,(site.hostname.endsWith('.github.io')?'https://lol-coach.rene-reuvekamp.workers.dev':'https://api.riftodyssea.com')+'/api/config');
+  await settle();assert.match(root.innerHTML,/Welcome back/);assert.match(root.innerHTML,/League challenges, made simple/);assert.match(root.innerHTML,/No Riot password required/);assert.doesNotMatch(root.innerHTML,/Backend URL/);assert.equal(calls.find(c=>c.url.endsWith('/api/config')).url,(site.hostname.endsWith('.github.io')?'https://lol-coach.rene-reuvekamp.workers.dev':'https://api.riftodyssea.com')+'/api/config');
   const click=id=>elements.get('#'+id).onclick();
   const submit=async values=>elements.get('#auth-form').onsubmit({preventDefault(){},currentTarget:{values}});
   click('auth-signup');await submit({email:'a@example.test',password:'test-password'});assert.equal(signupArgs.options.emailRedirectTo,'https://'+site.hostname+site.pathname);assert.match(root.innerHTML,/Check your email/);
@@ -37,7 +37,7 @@ for(const site of [{hostname:'earthsdirtiest.github.io',pathname:'/lol-coach/'},
   click('auth-login');await submit({email:'a@example.test',password:'test-password',remember:'on'});await settle();
   assert.match(root.innerHTML,/Awaiting approval/);assert.equal(elements.get('#account-btn').hidden,true);assert.ok(!calls.some(c=>c.url.endsWith('/api/challenges')));
   pending=false;await click('access-refresh');await settle();
-  assert.match(root.innerHTML,/Your journey awaits/);assert.equal(elements.get('#account-btn').textContent,'Tester#EUW');
+  assert.match(root.innerHTML,/Your challenges/);assert.equal(elements.get('#account-btn').textContent,'Tester#EUW');
   assert.ok(calls.filter(c=>c.url.endsWith('/api/profile')||c.url.endsWith('/api/challenges')).every(c=>c.opt.headers.Authorization==='Bearer user-session-token'));
   elements.get('#settings-btn').onclick();elements.get('#profile-admin').onclick();await settle();assert.match(root.innerHTML,/Admin dashboard/);assert.match(root.innerHTML,/Registered users/);assert.match(root.innerHTML,/>12</);assert.match(root.innerHTML,/Account approvals/);assert.match(root.innerHTML,/new@example.test/);assert.match(root.innerHTML,/Email verified · Awaiting approval/);assert.match(root.innerHTML,/data-approve="test-id"[^>]*>Approve account/);assert.match(root.innerHTML,/class="card approval-card"/);
   elements.get('#settings-btn').onclick();await elements.get('#profile-logout').onclick();await settle();
@@ -69,4 +69,5 @@ test('hosted startup exposes the failing stage and hides legacy connection setti
   assert.equal(elements.get('#settings-btn').hidden,true);
   assert.equal(typeof elements.get('#auth-retry').onclick,'function');
 });
+
 
