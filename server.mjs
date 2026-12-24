@@ -6,9 +6,10 @@ import {normalizeMatch} from './engine.js';
 const root=new URL('./',import.meta.url);
 const regionSet=new Set(['europe','americas','asia','sea']);
 const staticFiles=new Map([
-  ['/','index.html'],['/index.html','index.html'],['/styles.css','styles.css'],['/app.js','app.js'],['/engine.js','engine.js'],['/vendor/supabase-2.120.1.js','vendor/supabase-2.120.1.js']
+  ['/','index.html'],['/index.html','index.html'],['/styles.css','styles.css'],['/app.js','app.js'],['/engine.js','engine.js'],['/vendor/supabase-2.120.1.js','vendor/supabase-2.120.1.js'],
+  ...['frozen-pass.webp', 'forgotten-grove.webp', 'silent-watchtower.webp', 'city-of-shadows.webp', 'homeward-bound.webp', 'epilogue.webp', 'cormorant-bold.woff', 'noto-serif.woff', 'cormorant-license.txt', 'noto-serif-license.txt'].map(name=>['/assets/story/'+name,'assets/story/'+name])
 ]);
-const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8'};
+const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',webp:'image/webp',woff:'font/woff',txt:'text/plain; charset=utf-8'};
 class HttpError extends Error{constructor(status,message){super(message);this.status=status}}
 function region(q){const r=q.get('region');if(!regionSet.has(r))throw new HttpError(400,'Invalid match region.');return r}
 function puuid(q){const value=q.get('puuid');if(!value||!/^[a-zA-Z0-9_-]{78}$/.test(value))throw new HttpError(400,'Invalid Riot PUUID.');return value}

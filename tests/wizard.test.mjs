@@ -230,10 +230,37 @@ test('Stories is a separate library, with a fixed chapter order and launch',asyn
  h.run("roster=[...roster,...STORIES[0].chapters.map((c,i)=>({id:c.champion,name:c.champion,key:i+1000}))];specialChallenges=true;view='stories';render()");
  assert.match(h.root.innerHTML,/The Lantern Trail/);assert.match(h.root.innerHTML,/Begin story/);
  await h.run("startStory('lantern-trail')");
- assert.match(h.root.innerHTML,/The Frozen Pass/);assert.match(h.root.innerHTML,/Win a game with Ashe in ADC/);assert.match(h.root.innerHTML,/Locked — finish the previous chapter/);
+ assert.match(h.root.innerHTML,/The Frozen Pass/);assert.match(h.root.innerHTML,/assets\/story\/frozen-pass.webp/);assert.match(h.root.innerHTML,/<p data-reveal style="--delay:260ms">/);
+ assert.doesNotMatch(h.root.innerHTML,/Check for matches|Locked — finish the previous chapter/);
+ await h.act('story-objective');assert.match(h.root.innerHTML,/Win a game with Ashe in ADC/);assert.match(h.root.innerHTML,/Locked — finish the previous chapter/);assert.match(h.root.innerHTML,/assets\/story\/frozen-pass.webp/);
+ assert.equal(h.run('progressOf(current()).index'),0);h.run('render()');assert.match(h.root.innerHTML,/Check for matches/);
+ await h.act('story-reread');assert.match(h.root.innerHTML,/data-act="story-objective"/);assert.doesNotMatch(h.root.innerHTML,/Check for matches/);
  const c=h.saved().challenges[0];assert.equal(c.type,'story');assert.equal(c.story.id,'lantern-trail');
  await h.run("act('home')");assert.doesNotMatch(h.root.innerHTML,/The Lantern Trail/);
  await h.run("act('stories')");assert.match(h.root.innerHTML,/Continue story/);
+});
+test('illustrated story uses verified progress, alternating artwork and a locked epilogue',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ h.run("roster=[...roster,...STORIES[0].chapters.map((c,i)=>({id:c.champion,name:c.champion,key:i+1000}))];specialChallenges=true;view='stories';render()");
+ await h.run("startStory('lantern-trail')");
+ const files=['frozen-pass','forgotten-grove','silent-watchtower','city-of-shadows','homeward-bound'];
+ // Mimic the exact compact progress returned by the real sync endpoint.
+ h.run("cloud=true;let ms=current().startedAt;function verified(role,win){const c=current(),slot=progressOf(c).current;ms+=600000;const updated=mergeMatches(c,[{id:'m'+ms,championId:slot.key,championName:slot.name,role,queue:400,win,duration:400,start:ms,end:ms+400000}]);updated.progress=evaluate(updated);challenges=challenges.map(x=>x.id===updated.id?updated:x);render();}");
+ for(let i=0;i<files.length;i++){
+  assert.equal(h.run('progressOf(current()).index'),i);
+  assert.ok(h.root.innerHTML.includes('assets/story/'+files[i]+'.webp'));
+  assert.equal(h.root.innerHTML.includes('left-hero'),i%2===1);
+  assert.doesNotMatch(h.root.innerHTML,/assets\/story\/epilogue.webp/);
+  await h.act('story-objective');assert.equal(h.run('progressOf(current()).index'),i);assert.match(h.root.innerHTML,/Locked — finish the previous chapter/);
+  if(i===0){
+   h.run("verified('TOP',true)");assert.equal(h.run('progressOf(current()).index'),0);
+   h.run("verified('BOTTOM',false)");assert.equal(h.run('progressOf(current()).index'),0);assert.match(h.root.innerHTML,/Check for matches/);
+  }
+  h.run('verified(progressOf(current()).current.role,true)');
+ }
+ assert.equal(h.run('progressOf(current()).finished'),true);
+ assert.match(h.root.innerHTML,/assets\/story\/epilogue.webp/);assert.match(h.root.innerHTML,/scene epilogue/);assert.match(h.root.innerHTML,/A Light in the Darkness/);
+ assert.doesNotMatch(h.root.innerHTML,/data-act="story-objective"|data-act="sync"/);
 });
 test('friends view shows inbound requests, invitations and accepted friends; Challenge preselects a race',async()=>{
  const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));

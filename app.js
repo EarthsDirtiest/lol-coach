@@ -1,4 +1,4 @@
-import {ROLES,PREFERRED_ROLES,MODES,CONDITIONS,BINGO_PATTERNS,BINGO_DEFAULT,BINGO_NAME,YUUMI_NAME,STORIES,fixedType,fixedObjective,BINGO_JOKER_WINS,validateBingo,normalizeRoster,validateRules,createChallenge,mergeMatches,evaluate,titleOf,stateOf,normalizePool,validatePreferences,changeChallenge,restartChallenge,cleanName} from './engine.js?v=20261224-social';
+import {ROLES,PREFERRED_ROLES,MODES,CONDITIONS,BINGO_PATTERNS,BINGO_DEFAULT,BINGO_NAME,YUUMI_NAME,STORIES,fixedType,fixedObjective,BINGO_JOKER_WINS,validateBingo,normalizeRoster,validateRules,createChallenge,mergeMatches,evaluate,titleOf,stateOf,normalizePool,validatePreferences,changeChallenge,restartChallenge,cleanName} from './engine.js?v=20261224-story-art';
 const $=s=>document.querySelector(s), app=$('#app'), modal=$('#modal');
 const storageKey='rift-odyssey.v1';
 function load(){try{return JSON.parse(localStorage.getItem(storageKey))||{}}catch{return {}}}
@@ -112,7 +112,7 @@ function renderStories(){
    const active=runs.find(c=>stateOf(c)!=='archived'&&!progressOf(c).finished);
    const completed=runs.some(c=>progressOf(c).finished);
    const unavailable=story.chapters.some(ch=>!roster.some(r=>r.id===ch.champion));
-   return '<article class="card story-cover"><div class="story-cover-art" aria-hidden="true"><span>✦</span></div><div class="story-cover-copy"><span class="eyebrow">'+story.chapters.length+' chapters · Solo adventure</span><h2>'+esc(story.title)+'</h2><p class="muted">'+esc(story.description)+'</p>'+(completed?'<span class="pill gold">Story completed</span>':'')+(active?'<div class="track"><span style="width:'+100*completedOf(progressOf(active))/story.chapters.length+'%"></span></div><p class="small">'+completedOf(progressOf(active))+' of '+story.chapters.length+' chapters complete</p><button class="primary" data-open="'+esc(active.id)+'">Continue story</button>':'<label>Game mode<select data-story-mode aria-label="Story game mode">'+selectOptions(MODES.map(m=>[m.id,m.label]),storyMode)+'</select></label><p class="small">Win one match with the required champion and role to unlock the next chapter.</p><button class="primary" data-story-start="'+esc(story.id)+'" '+(!account||unavailable||syncing||cloudLoading?'disabled':'')+'>'+(syncing?'Starting…':completed?'Replay story':'Begin story')+'</button>'+(unavailable&&account?'<p class="small">Waiting for the story champion roster. <button class="ghost" data-act="retry-roster">Retry</button></p>':'') )+'</div></article>'+
+   return '<article class="card story-cover"><div class="story-cover-art '+(story.id==='lantern-trail'?'lantern-cover':'')+'" aria-hidden="true">'+(story.id==='lantern-trail'?'':'<span>✦</span>')+'</div><div class="story-cover-copy"><span class="eyebrow">'+story.chapters.length+' chapters · Solo adventure</span><h2>'+esc(story.title)+'</h2><p class="muted">'+esc(story.description)+'</p>'+(completed?'<span class="pill gold">Story completed</span>':'')+(active?'<div class="track"><span style="width:'+100*completedOf(progressOf(active))/story.chapters.length+'%"></span></div><p class="small">'+completedOf(progressOf(active))+' of '+story.chapters.length+' chapters complete</p><button class="primary" data-open="'+esc(active.id)+'">Continue story</button>':'<label>Game mode<select data-story-mode aria-label="Story game mode">'+selectOptions(MODES.map(m=>[m.id,m.label]),storyMode)+'</select></label><p class="small">Win one match with the required champion and role to unlock the next chapter.</p><button class="primary" data-story-start="'+esc(story.id)+'" '+(!account||unavailable||syncing||cloudLoading?'disabled':'')+'>'+(syncing?'Starting…':completed?'Replay story':'Begin story')+'</button>'+(unavailable&&account?'<p class="small">Waiting for the story champion roster. <button class="ghost" data-act="retry-roster">Retry</button></p>':'') )+'</div></article>'+
    (runs.filter(c=>c!==active).length?'<section class="section"><h3>Previous adventures</h3><div class="history-grid">'+runs.filter(c=>c!==active).map(challengeCard).join('')+'</div></section>':'');
  }).join('')+'</section><p class="small section">Original fan-made stories, separate from official League of Legends lore. New adventures can be added to this library.</p>';
  bind();
@@ -131,6 +131,129 @@ async function startStory(storyId){
  }catch(e){if(generation===authGeneration)toast(e.message)}
  finally{if(generation===authGeneration){syncing=false;render();}}
 }
+// The reader never changes match progress. Its phase is only an in-session UI preference.
+// The server's verified progress index is the sole source of truth for chapter unlocks.
+let storyReader=null;
+const lanternArt=[
+ {file:'frozen-pass',side:'right',position:'79%',paragraphs:[2,2]},
+ {file:'forgotten-grove',side:'left',position:'20%',paragraphs:[2,2]},
+ {file:'silent-watchtower',side:'right',position:'79%',paragraphs:[1,1,1]},
+ {file:'city-of-shadows',side:'left',position:'20%',paragraphs:[2,2]},
+ {file:'homeward-bound',side:'right',position:'84%',paragraphs:[2,2,1]}
+];
+const romanChapter=n=>['I','II','III','IV','V','VI','VII','VIII','IX','X'][n]||String(n+1);
+const storyArtUrl=file=>'assets/story/'+file+'.webp';
+const storyOrnament='<div class="ornament" aria-hidden="true"><i></i></div>';
+const storyLock='<svg class="lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>';
+const storyBack='<svg class="back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5l-7 7 7 7M7 12h14"/></svg>';
+function storyDefinition(c){return STORIES.find(s=>s.id===c.story?.id&&s.version===c.story?.version);}
+function chapterPresentation(c,slot,index){
+ const definition=storyDefinition(c)?.chapters[index];
+ const matches=definition&&definition.title===slot?.chapter&&definition.champion===slot?.id&&definition.role===slot?.role;
+ // Current wording may improve without changing an existing run's frozen objectives.
+ const art=matches&&c.story?.id==='lantern-trail'?lanternArt[index]:null;
+ const text=String(matches?definition.text:slot?.description||'');
+ const sentences=(text.match(/[^.!?]+(?:[.!?]+|$)/g)||[text]).map(s=>s.trim()).filter(Boolean);
+ let paragraphs=[text];
+ if(art){let start=0;paragraphs=art.paragraphs.map(count=>{const part=sentences.slice(start,start+count).join(' ');start+=count;return part;}).filter(Boolean);if(start<sentences.length)paragraphs.push(sentences.slice(start).join(' '));}
+ return {art,paragraphs};
+}
+function storyReadState(c,p){
+ if(!storyReader||storyReader.id!==c.id||storyReader.index!==p.index||storyReader.finished!==Boolean(p.finished))
+  storyReader={id:c.id,index:p.index,finished:Boolean(p.finished),phase:p.finished?'ending':'read'};
+ return storyReader;
+}
+function storyDots(p,total){
+ return '<div class="chapter-dots" aria-label="Chapter '+Math.min(p.index+1,total)+' of '+total+'">'+Array.from({length:total},(_,i)=>'<span class="chapter-dot '+(p.finished||i<p.index?'past':i===p.index?'current':'')+'" aria-hidden="true"></span>').join('')+'<span class="chapter-count">'+Math.min(p.index+1,total)+' / '+total+'</span></div>';
+}
+function reveal(html,delay){return '<div data-reveal style="--delay:'+delay+'ms">'+html+'</div>';}
+function storyReadingPanel(c,p,info,total,phase){
+ const cur=p.current,finished=phase==='ending',title=finished?(c.story?.id==='lantern-trail'?'A Light in the Darkness':'Adventure complete'):cur?.chapter||'Current chapter';
+ const stitle=c.story?.title||titleOf(c);
+ const label=finished?stitle+' · Epilogue':'Chapter '+romanChapter(p.index)+' · '+stitle;
+ const paragraphs=finished?[c.story?.ending||storyDefinition(c)?.ending||'Adventure complete.']:info.paragraphs;
+ return '<div class="story-kicker" data-reveal style="--delay:40ms">'+esc(label)+'</div>'+
+ '<h1 class="scene-title" id="scene-title" data-reveal style="--delay:100ms">'+esc(title)+'</h1>'+
+ reveal(storyOrnament,160)+
+ '<div class="narrative">'+paragraphs.map((text,i)=>'<p data-reveal style="--delay:'+(260+i*240)+'ms">'+esc(text)+'</p>').join('')+'</div>'+
+ '<div class="scene-actions" data-reveal style="--delay:'+(320+paragraphs.length*240)+'ms"><button class="primary story-next" data-act="'+(finished?'stories':'story-objective')+'">'+(finished?'Stories':'Next')+'</button>'+storyDots(p,total)+'</div>';
+}
+function storyObjectivePanel(c,p,info,total){
+ const cur=p.current,status=stateOf(c),next=p.slots[p.index+1],statusText=stateLabel(c,p);
+ const objective='Win a game with '+cur.name+' in '+roleText([cur.role]);
+ const title='Chapter '+romanChapter(p.index)+' · Objective';
+ const thumbnail=info.art?storyArtUrl(info.art.file):asset(cur,c.patch);
+ const syncNotice=syncError||c.syncError||syncMessage;
+ const disabled=syncing||cloudLoading||status!=='active'||p.finished;
+ const prompt=status==='active'?'Complete this challenge to continue the adventure.':'This story is '+(status==='archived'?'archived':'paused')+'. Resume it to count matches again.';
+ return '<div class="story-kicker" data-reveal style="--delay:10ms">'+esc(title)+'</div>'+
+ '<h1 class="scene-title" id="scene-title" data-reveal style="--delay:45ms">'+esc(cur.chapter)+'</h1>'+
+ '<div class="objective-intro" data-reveal style="--delay:100ms">'+esc(prompt)+'</div>'+
+ '<div class="objective-card" data-reveal style="--delay:155ms"><div class="objective-top"><img class="objective-portrait" src="'+esc(thumbnail)+'" alt=""'+(info.art?' style="object-position:'+info.art.position+' center"':'')+'><div><p>Win one game with</p><h3>'+esc(cur.name)+'</h3><p>'+esc(roleText([cur.role])+' · '+modeText(c.rules.mode))+'</p></div></div>'+
+ '<p class="story-current-meta">'+esc(objective)+'</p>'+
+ '<div class="objective-meta"><div><span>Wins</span><strong>'+esc(cur.wins)+' / 1</strong></div><div><span>Attempts</span><strong>'+esc(cur.attempts)+'</strong></div><div><span>Status</span><strong>'+esc(statusText)+'</strong></div></div>'+
+ (status!=='active'?'<button class="primary story-match-check" data-act="resume" '+(syncing||cloudLoading?'disabled':'')+'>Resume story</button>':'<button class="primary story-match-check" data-act="sync" '+(disabled?'disabled':'')+'>'+(syncing?'Checking matches…':'Check for matches')+'</button>')+
+ '<p class="small">'+esc(c.lastSync?'Last sync: '+date(c.lastSync):'Matches are checked automatically when cloud sync is enabled.')+'</p>'+
+ '</div>'+
+ '<div class="locked-next" data-reveal style="--delay:240ms">'+storyLock+'<div><strong>'+esc(next?'Chapter '+romanChapter(p.index+1)+' — '+next.chapter:'Epilogue')+'</strong><small>Locked — finish the previous chapter with a verified victory.</small></div><button class="locked-btn" disabled>Locked</button></div>'+
+ (syncNotice?'<p role="status" class="story-sync-notice '+(syncError||c.syncError?'error':'')+'">'+esc(syncNotice)+'</p>':'')+
+ '<div class="story-objective-controls" data-reveal style="--delay:340ms"><button class="ghost" data-act="story-reread">Read chapter again</button><button class="ghost" data-act="story-details">Story progress &amp; matches</button>'+storyDots(p,total)+'</div>';
+}
+function storyDetailsMarkup(c,p,total){
+ const status=stateOf(c),busy=syncing||cloudLoading,lock=busy?' disabled':'';
+ const chapterRows=p.slots.map((slot,i)=>'<article class="card chapter-row '+(slot.completedAt!=null?'done':i===p.index?'current':'locked')+'"><span class="chapter-number">'+(slot.completedAt!=null?'✓':i+1)+'</span><div><h3>'+esc(slot.chapter)+'</h3><p class="small">'+(slot.completedAt!=null?'Completed · '+esc(slot.name+' · '+roleText([slot.role])):i===p.index?'Current · '+esc(slot.name+' · '+roleText([slot.role])):'Locked — finish the previous chapter')+'</p>'+
+ (slot.completedAt!=null?'<details><summary>Read chapter</summary>'+chapterPresentation(c,slot,i).paragraphs.map(t=>'<p class="muted">'+esc(t)+'</p>').join('')+'</details>':'')+'</div></article>').join('');
+ const matches=(p.activity||[]).slice(0,12).map(m=>'<div class="rule"><div><strong>'+esc(m.championName||'Champion')+' · '+esc(roleText([m.role]))+'</strong><p class="small">'+esc(m.reason)+' · '+esc(date(m.end))+'</p></div><strong class="'+(m.win?'win':'loss')+'">'+(m.win?'Win':'Loss')+'</strong></div>').join('');
+ return '<details class="ui-disclosure" id="story-progress-details"><summary>Story progress · '+completedOf(p)+' / '+total+' chapters</summary><div class="disclosure-body"><div class="story-progress-stats">'+[['Chapters',completedOf(p)+' / '+total],['Wins',p.wins],['Losses',p.losses],['Games',p.attempts]].map(([label,v])=>'<div class="stat"><strong>'+esc(v)+'</strong><span>'+label+'</span></div>').join('')+'</div><div class="track"><span style="width:'+100*completedOf(p)/Math.max(1,total)+'%"></span></div><div class="story-chapters story-chapter-list">'+chapterRows+'</div></div></details>'+
+ '<details class="ui-disclosure" id="story-recent-matches"><summary>Recent matches</summary><div class="disclosure-body">'+(matches||'<p class="muted">No counted matches yet. Play League normally and check for matches.</p>')+'</div></details>'+
+ '<details class="ui-disclosure" id="story-management"><summary>Manage story</summary><div class="row disclosure-body">'+(qolReady?'<button class="ghost" data-act="restart"'+lock+'>Restart</button>'+(!p.finished&&status==='active'?'<button class="ghost" data-act="pause"'+lock+'>Pause</button>':status!=='active'?'<button class="ghost" data-act="resume"'+lock+'>Resume</button>':'')+(status!=='archived'?'<button class="ghost" data-act="archive"'+lock+'>Archive</button>':''):'')+'<button class="ghost danger" data-act="delete"'+lock+'>Delete story progress</button></div></details>';
+}
+function storyScroll(target){if(typeof window!=='undefined'){if(target?.scrollIntoView)target.scrollIntoView({block:'start',behavior:'smooth'});else window.scrollTo({top:0,left:0,behavior:'instant'});}}
+function renderStoryChallenge(c,p){
+ const state=storyReadState(c,p),phase=state.phase,total=p.slots.length,finished=Boolean(p.finished);
+ const info=finished?{art:c.story?.id==='lantern-trail'?{file:'epilogue',side:'center',position:'50%'}:null}:chapterPresentation(c,p.current,p.index);
+ const art=info.art,artUrl=art?storyArtUrl(art.file):'',key=c.id+':'+p.index+':'+(finished?'ending':'chapter');
+ const cssClass='scene '+(finished&&art?'epilogue':!art?'no-art':art.side==='left'?'left-hero':'');
+ const panelMarkup=phase==='objective'?storyObjectivePanel(c,p,info,total):storyReadingPanel(c,p,info,total,phase);
+ const detailsMarkup=phase==='read'?'':storyDetailsMarkup(c,p,total);
+ document.body?.classList?.add('reading');
+ const existing=app.querySelector?.('.scene[data-story-key]');
+ const keepScene=existing?.dataset.storyKey===key;
+ if(keepScene){
+  const panel=existing.querySelector('.scene-panel'),details=app.querySelector('.story-reader-details');
+  // Background refreshes must not interrupt a paragraph reveal, or reset the reader to page one.
+  if(panel.dataset.phase===phase&&phase==='read')return;
+  const samePhase=panel.dataset.phase===phase;
+  const opened=details?Array.from(details.querySelectorAll('details[id][open]')).map(d=>d.id):[];
+  if(samePhase&&phase==='ending')return;
+  panel.dataset.phase=phase;panel.classList.toggle('challenge-panel',phase==='objective');
+  panel.innerHTML=panelMarkup;
+  if(samePhase)panel.classList.add('no-replay');else panel.classList.remove('no-replay');
+  details.hidden=phase==='read';details.innerHTML=detailsMarkup;
+  opened.forEach(id=>{const el=details.querySelector('#'+id);if(el)el.open=true;});
+  bind();if(!samePhase)storyScroll();return;
+ }
+ app.innerHTML='<header class="reader-bar"><button class="reader-back" data-act="stories">'+storyBack+'<span>Stories</span></button><span class="reader-name">'+esc(c.story?.title||titleOf(c))+'</span><span class="reader-progress-label">'+esc(finished?'Complete':'Chapter '+(p.index+1)+' / '+total)+'</span></header>'+
+ '<section class="'+cssClass+(art?'':' ready')+'" data-story-key="'+esc(key)+'" '+(art?'style="--hero-position:'+art.position+';--scene-image:url(\''+artUrl+'\')"':'')+' aria-labelledby="scene-title">'+
+ (art?'<img class="scene-art" src="'+artUrl+'" alt="" decoding="async" fetchpriority="high">':'')+'<div class="scene-shade" aria-hidden="true"></div>'+
+ '<article class="scene-panel '+(phase==='objective'?'challenge-panel':'')+'" data-phase="'+phase+'">'+panelMarkup+'</article></section>'+
+ '<section class="story-reader-details" '+(phase==='read'?'hidden':'')+'>'+detailsMarkup+'</section>';
+ bind();
+ const scene=app.querySelector?.('.scene[data-story-key]'),img=scene?.querySelector('.scene-art');
+ if(scene&&img){
+  const revealScene=()=>{if(scene.isConnected)scene.classList.add('ready');};
+  if(img.complete)revealScene();else{img.addEventListener('load',revealScene,{once:true});img.addEventListener('error',revealScene,{once:true});setTimeout(revealScene,1700);}
+ }
+ storyScroll();
+}
+function storyPresentationAction(action){
+ const c=current();if(view!=='challenge'||c?.type!=='story')return;
+ const p=progressOf(c);if(!p.slots||p.finished)return;
+ const state=storyReadState(c,p);
+ if(action==='story-details'){const details=app.querySelector?.('#story-progress-details');if(details){details.open=true;storyScroll(details);}return;}
+ state.phase=action==='story-objective'?'objective':'read';render();
+}
+
 function renderFixedChallenge(c,p){
  const story=c.type==='story',cur=p.current,finished=p.finished,status=stateOf(c),total=c.roster.length;
  const intro=story?(finished?c.story?.ending:cur?.description):'Win once with Yuumi in every position. You can play the five roles in any order. Only verified matches after you start count.';
@@ -198,7 +321,7 @@ async function inviteFriendsDialog(){
 }
 
 function renderHeader(){const accountButton=$('#account-btn'),settings=$('#settings-btn');accountButton.textContent=account?account.gameName+'#'+account.tagLine:'Connect Riot account';accountButton.hidden=multiUser&&accessState!=='approved'||authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);settings.hidden=multiUser&&accessState!=='approved'||authBooting||Boolean(authInitError)||multiUser&&(!authSession||authRecovery);if(setupRequired||preferencesLoading&&!qolReady)accountButton.hidden=true;if(multiUser){settings.textContent='Profile';settings.setAttribute?.('aria-label','Profile');settings.title='Your profile';}}
-function render(){renderHeader();renderNav();if(authBooting||authInitError||multiUser&&(!authSession||authRecovery)){renderAuth();return}if(multiUser&&accessState!=='approved'){renderAccess();return}if(multiUser&&preferencesLoading&&!qolReady){app.innerHTML='<section class="card progress-card"><h2>Preparing your profile…</h2></section>';return}if(multiUser&&setupRequired){renderSetup();return}if(view==='admin'&&adminAllowed)renderAdmin();else if(view==='friends'&&friendsEnabled)renderFriends();else if(view==='stories'&&specialChallenges)renderStories();else if(view==='multiplayer')renderMultiplayer();else if(view==='lobby')renderLobby();else if(view==='wizard')renderWizard();else if(view==='challenge'&&current())renderChallenge(current());else renderHome()}
+function render(){document.body?.classList?.remove('reading');renderHeader();renderNav();if(authBooting||authInitError||multiUser&&(!authSession||authRecovery)){renderAuth();return}if(multiUser&&accessState!=='approved'){renderAccess();return}if(multiUser&&preferencesLoading&&!qolReady){app.innerHTML='<section class="card progress-card"><h2>Preparing your profile…</h2></section>';return}if(multiUser&&setupRequired){renderSetup();return}if(view==='admin'&&adminAllowed)renderAdmin();else if(view==='friends'&&friendsEnabled)renderFriends();else if(view==='stories'&&specialChallenges)renderStories();else if(view==='multiplayer')renderMultiplayer();else if(view==='lobby')renderLobby();else if(view==='wizard')renderWizard();else if(view==='challenge'&&current())renderChallenge(current());else renderHome()}
 function challengeCard(c){let p=progressOf(c),total=c.rosterCount||c.roster?.length||1;return '<button class="card history-card" data-open="'+esc(c.id)+'"><span class="pill '+(p.finished?'gold':'')+'">'+esc(stateLabel(c,p))+'</span><h3>'+esc(titleOf(c))+'</h3><div class="small">'+esc(modeText(c.rules.mode))+' · '+esc(roleText(c.rules.roles))+'</div><div class="track"><span style="width:'+100*completedOf(p)/total+'%"></span></div><div class="row"><strong>'+completedOf(p)+' / '+total+'</strong><span class="small right">'+(skippedOf(p)?skippedOf(p)+' skipped · ':'')+(c.type==='bingo'?esc(bingoStatus(p)):c.type==='yuumi'?esc((p.completed||0)+' of 5 roles'):p.current?esc(p.current.name):p.finished?'Finished':'Loading')+'</span></div><span class="card-link">'+(p.finished||stateOf(c)==='archived'?'View results':c.type==='story'?'Continue story':'Continue challenge')+' →</span></button>'}
 function renderHome(){
  const regular=challenges.filter(c=>c.type!=='story'),active=regular.filter(c=>stateOf(c)!=='archived'&&!progressOf(c).finished),history=regular.filter(c=>!active.includes(c)),canPlayFriends=multiUser&&optimizationActive;
@@ -221,6 +344,7 @@ function renderHome(){
 function renderChallenge(c){const p=progressOf(c);
 if(!p.slots){app.innerHTML='<div class="heading-row"><button class="ghost" data-act="'+(c.type==='story'?'stories':'home')+'">← '+(c.type==='story'?'Stories':'My challenges')+'</button></div><section class="card progress-card"><h2>'+esc(titleOf(c))+'</h2><p class="muted">'+esc(syncError||'Loading challenge details…')+'</p>'+(syncError?'<button class="ghost" data-act="details">Retry</button>':'')+'</section>';bind();return;}
 if(c.type==='bingo'){renderBingoChallenge(c,p);return;}
+if(c.type==='story'){renderStoryChallenge(c,p);return;}
 if(fixedType(c.type)){renderFixedChallenge(c,p);return;}
 const cur=p.current, status=stateOf(c), percent=Math.round(completedOf(p)/c.roster.length*1000)/10, active=cur?(c.rules.condition==='wins'?cur.wins:cur.attempts):c.rules.target;
 const visible=p.slots.filter(s=>s.name.toLowerCase().includes(filter.toLowerCase())&&(slotFilter==='all'||slotFilter==='done'&&s.completedAt||slotFilter==='skipped'&&s.skippedAt||slotFilter==='failed'&&s.losses>0&&!s.completedAt&&!s.skippedAt||slotFilter==='remaining'&&!s.completedAt&&!s.skippedAt));const matchActivity=p.activity.filter(m=>matchFilter==='all'||(matchFilter==='eligible')===m.eligible);
@@ -308,7 +432,7 @@ function renderWizard(){
   });
 }
 function bind(){app.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{selected=b.dataset.open;view='challenge';filter='';slotFilter='all';matchFilter='all';rosterExpanded=false;matchesExpanded=false;syncError='';syncMessage='';save();render();if(optimizationActive)refreshCloud();else sync()});app.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>act(b.dataset.act))}
-async function act(a){if(accountBusy)return;if(a==='stories'){view='stories';wizard=null;render();return;}if(a==='friends'){view='friends';wizard=null;render();await loadFriends();return;}if(a==='friend-refresh'){await loadFriends();return;}if(a==='friend-invite-picker'){await inviteFriendsDialog();return;}if(a==='friend-copy'){try{await navigator.clipboard.writeText(friendState.code);toast('Friend code copied.');}catch{toast('Select and copy your friend code.');}return;}if(a.startsWith('mp-')){await multiplayerAction(a);return;}if(syncing&&view==='wizard')return;if(a==='roster-toggle'){rosterExpanded=!rosterExpanded;render();$('[data-act="roster-toggle"]')?.focus?.();return;}if(a==='matches-toggle'){matchesExpanded=!matchesExpanded;render();$('[data-act="matches-toggle"]')?.focus?.();return;}if(a==='retry-preferences'){await loadPreferences();return;}if(a==='retry-roster'){await loadRoster();return;}if(a==='refresh-home'){await refreshCloud();return;}if(['champions','notifications','history','rename','duplicate','restart','pause','resume','archive','skip','preset-save','preferences','report'].includes(a)){await qolAction(a);return;}if(a==='start')startWizard();if(a==='home'||a==='cancel'){view='home';wizard=null;render()}if(a==='connect')accountDialog();if(a==='next'&&wizard&&canAdvance(wizard)){if(wizard.step===2&&qolReady){try{wizard.name=cleanName(wizard.name)}catch(e){toast(e.message);return;}}wizard.step++;render()}if(a==='prev'&&wizard&&wizard.step>0){wizard.step--;render()}if(a==='allroles'){wizard.roles=ROLES.map(r=>r.id);render()}if(a==='clearroles'){wizard.roles=[];render()}if(a==='sync')sync();if(a==='details')refreshCloud();if(a==='admin-refresh'&&adminAllowed)loadAdmin();if(a==='launch'){try{if(!wizard||wizard.step!==steps.length-1||!['solo','multi'].includes(wizard.playerMode)||!['az','bingo','yuumi'].includes(wizard.type))return;validateRules(wizard);if(wizard.type==='bingo'&&(poolPreview(wizard)?.roster.length||0)<wizard.bingo.size**2)throw Error('Not enough enabled champions.');if(syncing||cloudLoading)return;const rules={mode:wizard.mode,roles:wizard.roles,condition:wizard.condition,target:wizard.target};
+async function act(a){if(accountBusy)return;if(['story-objective','story-reread','story-details'].includes(a)){storyPresentationAction(a);return;}if(a==='stories'){view='stories';wizard=null;render();return;}if(a==='friends'){view='friends';wizard=null;render();await loadFriends();return;}if(a==='friend-refresh'){await loadFriends();return;}if(a==='friend-invite-picker'){await inviteFriendsDialog();return;}if(a==='friend-copy'){try{await navigator.clipboard.writeText(friendState.code);toast('Friend code copied.');}catch{toast('Select and copy your friend code.');}return;}if(a.startsWith('mp-')){await multiplayerAction(a);return;}if(syncing&&view==='wizard')return;if(a==='roster-toggle'){rosterExpanded=!rosterExpanded;render();$('[data-act="roster-toggle"]')?.focus?.();return;}if(a==='matches-toggle'){matchesExpanded=!matchesExpanded;render();$('[data-act="matches-toggle"]')?.focus?.();return;}if(a==='retry-preferences'){await loadPreferences();return;}if(a==='retry-roster'){await loadRoster();return;}if(a==='refresh-home'){await refreshCloud();return;}if(['champions','notifications','history','rename','duplicate','restart','pause','resume','archive','skip','preset-save','preferences','report'].includes(a)){await qolAction(a);return;}if(a==='start')startWizard();if(a==='home'||a==='cancel'){view='home';wizard=null;render()}if(a==='connect')accountDialog();if(a==='next'&&wizard&&canAdvance(wizard)){if(wizard.step===2&&qolReady){try{wizard.name=cleanName(wizard.name)}catch(e){toast(e.message);return;}}wizard.step++;render()}if(a==='prev'&&wizard&&wizard.step>0){wizard.step--;render()}if(a==='allroles'){wizard.roles=ROLES.map(r=>r.id);render()}if(a==='clearroles'){wizard.roles=[];render()}if(a==='sync')sync();if(a==='details')refreshCloud();if(a==='admin-refresh'&&adminAllowed)loadAdmin();if(a==='launch'){try{if(!wizard||wizard.step!==steps.length-1||!['solo','multi'].includes(wizard.playerMode)||!['az','bingo','yuumi'].includes(wizard.type))return;validateRules(wizard);if(wizard.type==='bingo'&&(poolPreview(wizard)?.roster.length||0)<wizard.bingo.size**2)throw Error('Not enough enabled champions.');if(syncing||cloudLoading)return;const rules={mode:wizard.mode,roles:wizard.roles,condition:wizard.condition,target:wizard.target};
 const extra=wizard.type==='yuumi'?{type:'yuumi',name:wizard.name}:wizard.type==='bingo'?{type:'bingo',bingo:validateBingo(wizard.bingo),name:wizard.name,pool:wizardPool(wizard)}:qolReady?{name:wizard.name,pool:wizardPool(wizard)}:{};const generation=authGeneration;let c;if(wizard.playerMode==='multi'){if(!multiUser||!optimizationActive)return;syncing=true;render();try{const created=await getAPI('/api/lobbies','POST',{mode:wizard.multiplayerMode,rules,...extra});if(generation!==authGeneration)return;lobby=created;const invite=wizard.inviteFriend;wizard=null;view='lobby';lastLobbyRefresh=Date.now();lobbyError='';if(invite&&friendsEnabled){try{await getAPI('/api/friends/action','POST',{action:'invite',id:invite.id,lobbyId:created.id});if(generation===authGeneration)toast('Lobby invitation sent.');}catch(e){if(generation===authGeneration)toast('Lobby created, but invitation failed: '+e.message);}}}finally{if(generation===authGeneration){syncing=false;render();}}return;}if(cloud){syncing=true;render();try{c=await getAPI('/api/challenges','POST',multiUser?{rules,...extra}:{rules,...extra,account:{name:account.gameName,tag:account.tagLine,region:account.region}})}finally{if(generation===authGeneration)syncing=false;}}else c=createChallenge({rules,roster,account,patch,...extra,preferences});if(generation!==authGeneration)return;challenges=[c,...challenges];selected=c.id;save();view='challenge';wizard=null;filter='';slotFilter='all';matchFilter='all';rosterExpanded=false;matchesExpanded=false;syncError='';syncMessage='';render();sync()}catch(e){toast(e.message);render()}}if(a==='delete'){const c=current();if(c&&confirm('Delete this challenge and all its saved progress?')){if(syncing||cloudLoading)return;const generation=authGeneration;if(cloud){syncing=true;try{await getAPI('/api/challenges/'+encodeURIComponent(c.id),'DELETE')}catch(e){toast(e.message);return}finally{if(generation===authGeneration)syncing=false;}}if(generation!==authGeneration)return;challenges=challenges.filter(x=>x.id!==c.id);selected=null;view=c.type==='story'?'stories':'home';save();render()}}}
 const mpLabel=mode=>mode==='coop'?'Co-op':'Race';
 const mpStatus=status=>({waiting:'Waiting for players',active:'In progress',finished:'Completed',cancelled:'Closed'})[status]||status;
@@ -371,7 +495,7 @@ async function multiplayerAction(a){
 }
 function openDialog(html){$('#modal-body').innerHTML=html;if(!modal.open)modal.showModal();$('#close-modal').onclick=()=>modal.close()}
 function dialogHeading(title){return '<div class="modal-title"><h2>'+esc(title)+'</h2><button class="icon-btn" id="close-modal" aria-label="Close">✕</button></div>'}
-function clearAccountViews(){friendState={code:null,friends:[],invites:[]};lastFriendsRefresh=0;rosterExpanded=false;matchesExpanded=false;challenges=[];selected=null;view='home';wizard=null;lobby=null;lobbies=[];notifications=[];showHistory=false;syncError='';syncMessage='';lobbyError='';lastCloudRefresh=0;lastLobbyRefresh=0;}
+function clearAccountViews(){storyReader=null;friendState={code:null,friends:[],invites:[]};lastFriendsRefresh=0;rosterExpanded=false;matchesExpanded=false;challenges=[];selected=null;view='home';wizard=null;lobby=null;lobbies=[];notifications=[];showHistory=false;syncError='';syncMessage='';lobbyError='';lastCloudRefresh=0;lastLobbyRefresh=0;}
 function accountRequestBusy(){return accountBusy||syncing||cloudLoading||lobbyBusy||lobbyLoading||preferencesBusy||friendsBusy;}
 function unlinkDialog(){
   if(!multiUser||!account)return;
@@ -647,7 +771,7 @@ function renderAdmin(){
 async function applySession(session){
   const previous=authSession?.user?.id;authSession=session;
   if(previous===session?.user?.id){if(authRecovery||!session)render();return;}
-  const generation=++authGeneration;if(modal.open)modal.close();
+  const generation=++authGeneration;storyReader=null;if(modal.open)modal.close();
   friendState={code:null,friends:[],invites:[]};friendsLoading=false;friendsBusy=false;friendsError='';lastFriendsRefresh=0;archivedAccount=null;accountBusy=false;setupRequired=false;preferencesLoading=false;setupBusy=false;setupError='';setupRole='';setupMode='';lobby=null;lobbies=[];lobbyLoading=false;lobbyBusy=false;lobbyError='';lastLobbyRefresh=0;challenges=[];account=null;selected=null;view='home';wizard=null;preferences=validatePreferences({});qolReady=false;preferencesBusy=false;notifications=[];reportList=[];showHistory=false;preferenceError='';syncError='';syncMessage='';cloudLoading=false;syncing=false;optimizationActive=false;adminAllowed=false;adminData=null;adminError='';adminLoading=false;lastCloudRefresh=0;accessState='checking';approvals=null;approvalBusy=false;
   render();
   if(!session||authRecovery)return;
