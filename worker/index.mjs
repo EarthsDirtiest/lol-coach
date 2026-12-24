@@ -1,3 +1,4 @@
+import {friendsRoute} from './friends.mjs';
 import {multiplayerRoute,readLobby} from './multiplayer.mjs';
 import {createChallenge,validateRules,validatePreferences,changeChallenge,restartChallenge,evaluate,stateOf} from '../engine.js';
 import {HttpError,riotClient} from './riot.mjs';
@@ -37,7 +38,7 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           return new Response(null,{status:204,headers:{...headers,'Access-Control-Allow-Methods':'GET, POST, DELETE, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Max-Age':'600'}});
         }
         const url=new URL(request.url),path=url.pathname,method=request.method;
-        if(path==='/api/config'&&method==='GET')return json({...publicAuthConfig(env),...(optimized(env)?{multiplayer:true}:{})});
+        if(path==='/api/config'&&method==='GET')return json({...publicAuthConfig(env),...(optimized(env)?{multiplayer:true,friends:true,specialChallenges:true}:{})});
         const multi=authEnabled(env);
         let ownerId=null,user=null;
         if(multi){user=await verifyUser(request,env,fetcher);ownerId=user.id;}else await authorized(request,env);
@@ -59,6 +60,11 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           }
         }
         const riot=riotFactory(env,fetcher,opt?preStore:null);
+        if(path==='/api/friends'||path.startsWith('/api/friends/')){
+          if(!multi||!opt)throw new HttpError(503,'Friends require authenticated cloud tracking.');
+          const result=await friendsRoute({path,method,store,owner:ownerId,readBody:()=>body(request)});
+          return json(result.data,result.status||200);
+        }
         if(path==='/api/lobbies'||path.startsWith('/api/lobbies/')){
           if(!multi||!opt)throw new HttpError(503,'Multiplayer requires authenticated cloud tracking.');
           const result=await multiplayerRoute({path,method,store,riot,owner:ownerId,readBody:()=>body(request),clock,opt});return json(result.data,result.status||200);
@@ -118,7 +124,7 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
           const {roster,patch}=await riot.roster();
           const rules={mode:input.rules.mode,roles:input.rules.roles,condition:input.rules.condition,target:input.rules.target};
           const now=clock();let challenge;
-          try{challenge=createChallenge({rules,roster,patch,account,now,name:input.name,pool:input.pool,type:input.type??'az',bingo:input.bingo,preferences:multi&&input.type==='bingo'?(await store.preferences())||{}:{}});}catch(e){throw new HttpError(400,e.message)}
+          try{challenge=createChallenge({rules,roster,patch,account,now,name:input.name,pool:input.pool,type:input.type??'az',bingo:input.bingo,storyId:input.storyId,preferences:multi&&input.type==='bingo'?(await store.preferences())||{}:{}});}catch(e){throw new HttpError(400,e.message)}
           const row=await store.insert({id:challenge.id,challenge,revision:0,active:true,cursor:0,scan:null,next_sync:new Date(now).toISOString()});
           return json(publicChallenge(row,opt),201);
         }
@@ -165,4 +171,5 @@ export function makeWorker({fetcher=(...args)=>globalThis.fetch(...args),storeFa
   };
 }
 export default makeWorker();
+
 

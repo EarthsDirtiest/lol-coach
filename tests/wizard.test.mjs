@@ -214,3 +214,32 @@ test('champion pool can filter disabled champions without changing the saved sel
  await h.element('#champ-pref-save').onclick();
  assert.deepEqual(h.saved().preferences.champions,{266:{ownership:'unknown',disabled:true,roles:[]}});
 });
+
+test('Yuumi wizard requires all 5 roles and shows fixed objective instead of pool settings',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ h.run("roster=[...roster,{id:'Yuumi',name:'Yuumi',key:350}];specialChallenges=true;render()");
+ await h.act('start');await h.choose('solo');await h.act('next');await h.choose('yuumi');await h.act('next');
+ assert.match(h.root.innerHTML,/one victory in each of five roles/);
+ assert.doesNotMatch(h.root.innerHTML,/Champion pool|Which roles count/);
+ await h.act('next');assert.match(h.root.innerHTML,/1 verified win in each of 5 roles/);
+ await h.act('launch');assert.match(h.root.innerHTML,/Your five-role journey/);
+ const c=h.saved().challenges[0];assert.equal(c.type,'yuumi');assert.equal(c.roster.length,5);assert.equal(c.rules.mode,'draft');
+});
+test('Stories is a separate library, with a fixed chapter order and launch',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ h.run("roster=[...roster,...STORIES[0].chapters.map((c,i)=>({id:c.champion,name:c.champion,key:i+1000}))];specialChallenges=true;view='stories';render()");
+ assert.match(h.root.innerHTML,/The Lantern Trail/);assert.match(h.root.innerHTML,/Begin story/);
+ await h.run("startStory('lantern-trail')");
+ assert.match(h.root.innerHTML,/The Frozen Pass/);assert.match(h.root.innerHTML,/Win a game with Ashe in ADC/);assert.match(h.root.innerHTML,/Locked — finish the previous chapter/);
+ const c=h.saved().challenges[0];assert.equal(c.type,'story');assert.equal(c.story.id,'lantern-trail');
+ await h.run("act('home')");assert.doesNotMatch(h.root.innerHTML,/The Lantern Trail/);
+ await h.run("act('stories')");assert.match(h.root.innerHTML,/Continue story/);
+});
+test('friends view shows inbound requests, invitations and accepted friends; Challenge preselects a race',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ h.run(`multiUser=true;authSession={user:{id:'test'}};accessState='approved';optimizationActive=true;friendsEnabled=true;specialChallenges=true;cloud=true;qolReady=true;
+ friendState={code:'A'.repeat(24),friends:[{id:'friend',name:'Duo',tag:'EUW',linked:true,status:'accepted'},{id:'r',name:'New Friend',tag:'EUW',linked:true,status:'pending',incoming:true}],invites:[{id:'i',name:'Duo',tag:'EUW',lobbyName:'Bingo Night'}]};view='friends';render();`);
+ assert.match(h.root.innerHTML,/My friends \(1\)/);assert.match(h.root.innerHTML,/Bingo Night/);assert.match(h.root.innerHTML,/New Friend#EUW/);
+ await h.run("doFriendAction('challenge','friend')");
+ assert.match(h.root.innerHTML,/Choose your challenge/);assert.equal(h.run("wizard.playerMode"),'multi');assert.equal(h.run("wizard.inviteFriend.id"),'friend');
+});

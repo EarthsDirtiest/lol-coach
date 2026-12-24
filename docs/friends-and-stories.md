@@ -1,0 +1,22 @@
+# Friends, Yuumi: Five Roles and Stories
+
+## Deployment
+
+1. Apply `supabase/friends.sql` once before releasing the corresponding Worker. This is additive and does not change existing account/challenge data. All three tables enable RLS and revoke direct browser access; only the Worker may invoke the two RPCs after authenticating the caller.
+2. Run `npm run check` and `npm test`.
+3. Deploy the Worker and static frontend together. The frontend shows the new features only when the authenticated Worker advertises `friends` and `specialChallenges` in `/api/config`.
+
+## Friends
+
+Friendships belong to the Rift Odyssea account, not its linked Riot ID. Share a friend code once, request and accept the friendship, then create a race or co-op lobby and invite accepted friends from the waiting room. The invitation recipient joins only when accepting; no password, email, PUUID or user UUID is exposed in social responses. Both must link a Riot account before sending a lobby invitation. Unlinking does not remove friendships but temporarily prevents multiplayer.
+
+## Fixed challenges
+
+- Yuumi: Five Roles is a solo or multiplayer race. Exactly one verified victory per role, in any order. Draft is the recommended default. No skips; winning twice in the same role does not advance another role.
+- Stories are separate from regular challenges, solo, and unlock sequentially. Every chapter has a required champion and role, and uses one verified win. Both types reuse existing trusted match ingestion, synchronization, account scoping and retention behavior.
+
+## Adding a story
+
+Add a new unique ID and version to the `STORIES` catalog in `engine.js` with the title, description, ending, and chapters (title, champion's Data Dragon ID, role ID, narrative text). The Worker freezes the chapter objectives and introductory/ending text upon creation; active older runs remain unchanged. The frontend library automatically renders available stories. Narrative should be original and not presented as official Riot lore. No SQL change is needed when adding new stories.
+
+For an end-to-end live test, use two signed-in players: share a friend code, accept the request, create a private lobby, accept an invitation, ready both players and start. Verify a legitimate correct-role match advances Yuumi or a story; duplicate/wrong-role/wrong-champion matches do not advance. These checks complement automated tests and rollback-only database verification.

@@ -1,10 +1,15 @@
-import {cleanName,validateRules,normalizePool,eligibleBingoPool,validateBingo,BINGO_NAME,evaluate,matchReason,changeChallenge} from '../engine.js';
+import {cleanName,validateRules,normalizePool,eligibleBingoPool,validateBingo,BINGO_NAME,YUUMI_NAME,fixedObjective,ROLES,evaluate,matchReason,changeChallenge} from '../engine.js';
 import {HttpError} from './riot.mjs';
 import {syncRow} from './sync.mjs';
 import {uuid} from './auth.mjs';
 export function lobbyConfig(input,roster,patch,preferences={}){
   if(!['race','coop'].includes(input?.mode))throw new HttpError(400,'Choose Race or Co-op.');
-  try{validateRules(input.rules);const type=input.type??'az';if(!['az','bingo'].includes(type))throw Error('Choose a valid challenge.');
+  try{validateRules(input.rules);const type=input.type??'az';if(!['az','bingo','yuumi'].includes(type))throw Error('Choose a valid challenge.');
+    if(type==='yuumi'){
+      if(input.mode!=='race'||input.rules.condition!=='wins'||input.rules.target!==1||input.rules.roles.length!==ROLES.length||!ROLES.every(r=>input.rules.roles.includes(r.id)))throw Error('Yuumi multiplayer is a race to win in all five roles.');
+      const fixed=fixedObjective(type,roster);
+      return {type,mode:'race',name:cleanName(input.name??YUUMI_NAME),rules:{mode:input.rules.mode,roles:ROLES.map(r=>r.id),condition:'wins',target:1},roster:fixed.roster,pool:{excluded:[],start:null},patch};
+    }
     const bingo=type==='bingo'?validateBingo(input.bingo):null;
     if(bingo&&(input.mode!=='race'||input.rules.condition!=='wins'||input.rules.target!==1))throw Error('Bingo multiplayer is a competitive race with one win per square.');
     const {roster:eligible,pool}=bingo?eligibleBingoPool(roster,input.pool||{},preferences):normalizePool(input.pool||{},roster);
@@ -12,7 +17,7 @@ export function lobbyConfig(input,roster,patch,preferences={}){
     const {mode,roles,condition,target}=input.rules;return {mode:input.mode,name:cleanName(input.name??(bingo?BINGO_NAME:undefined)),...(bingo?{type,bingo}:{}),rules:{mode,roles,condition,target},roster:eligible,pool,patch};
   }catch(e){throw new HttpError(400,e.message)}
 }
-function info(p,bingo=false){return {completed:p.completed,index:p.index,finished:p.finished,wins:p.wins,losses:p.losses,attempts:p.attempts,current:p.current?{key:p.current.key,id:p.current.id,name:p.current.name,wins:p.current.wins,attempts:p.current.attempts}:null,completedAt:p.finished?(bingo?p.completedAt:p.slots.at(-1)?.completedAt??null):null,...(bingo?{slots:p.slots.map(({key,id,name,completedAt,joker})=>({key,id,name,completedAt,joker})),winningCells:p.winningCells,lineCount:p.lineCount,toBingo:p.toBingo,jokerWins:p.jokerWins,jokerAvailable:p.jokerAvailable,jokerUsed:p.jokerUsed}:{})};}
+function info(p,bingo=false,yuumi=false){return {completed:p.completed,index:p.index,finished:p.finished,wins:p.wins,losses:p.losses,attempts:p.attempts,current:p.current?{key:p.current.key,id:p.current.id,name:p.current.name,wins:p.current.wins,attempts:p.current.attempts}:null,completedAt:p.finished?(bingo||yuumi?p.completedAt:p.slots.at(-1)?.completedAt??null):null,...(yuumi?{slots:p.slots.map(({key,id,name,role,completedAt,wins,attempts})=>({key,id,name,role,completedAt,wins,attempts}))}:{}),...(bingo?{slots:p.slots.map(({key,id,name,completedAt,joker})=>({key,id,name,completedAt,joker})),winningCells:p.winningCells,lineCount:p.lineCount,toBingo:p.toBingo,jokerWins:p.jokerWins,jokerAvailable:p.jokerAvailable,jokerUsed:p.jokerUsed}:{})};}
 // Riot games can take time to appear. Finish only after every connected contender
 // has finished a scan covering the provisional winning time plus a short grace period.
 export const BINGO_SETTLE_MS=120000;
@@ -41,12 +46,12 @@ export function lobbyView(snapshot,owner){
   const players=members.map(m=>{
     const progress=m.run?(m.run.progress||evaluate(m.run.challenge)):null;
     const contribution=team?team.activity.filter(game=>game.eligible&&game.member===m.owner_id):[];
-    return {contribution:{games:contribution.length,wins:contribution.filter(game=>game.win).length},name:m.account.gameName,tag:m.account.tagLine,you:m.owner_id===owner,host:m.owner_id===snapshot.host_id,ready:m.ready,forfeited:!!m.forfeited_at,progress:progress?info(progress,bingo):null,...(bingo?{disconnected:m.run?.unlinked_active!=null,winner:!!result?.winners?.includes(m.owner_id)}:{}),lastSync:m.run?.challenge.lastSync||null,syncError:!!m.run?.sync_error};
+    return {contribution:{games:contribution.length,wins:contribution.filter(game=>game.win).length},name:m.account.gameName,tag:m.account.tagLine,you:m.owner_id===owner,host:m.owner_id===snapshot.host_id,ready:m.ready,forfeited:!!m.forfeited_at,progress:progress?info(progress,bingo,config.type==='yuumi'):null,...(bingo?{disconnected:m.run?.unlinked_active!=null,winner:!!result?.winners?.includes(m.owner_id)}:{}),lastSync:m.run?.challenge.lastSync||null,syncError:!!m.run?.sync_error};
   });
   if(config.mode==='race')players.sort((a,b)=>Number(!!b.winner)-Number(!!a.winner)||Number(a.forfeited||a.disconnected)-Number(b.forfeited||b.disconnected)||Number(!!b.progress?.finished)-Number(!!a.progress?.finished)||(a.progress?.completedAt&&b.progress?.completedAt?a.progress.completedAt-b.progress.completedAt:0)||(bingo?(a.progress?.toBingo??Infinity)-(b.progress?.toBingo??Infinity):0)||(b.progress?.completed||0)-(a.progress?.completed||0));
   const contenders=members.filter(m=>!m.forfeited_at),finished=!!(bingo?(snapshot.status==='finished'||bingoRaceFinished(members)):(team?.finished||(config.mode==='race'&&contenders.length&&contenders.every(m=>m.run&&!m.run.active&&!m.run.scan&&(m.run.progress||evaluate(m.run.challenge)).finished)))); 
   const me=players.find(p=>p.you);
-  return {id:snapshot.id,status:snapshot.status,mode:config.mode,type:bingo?'bingo':'az',...(bingo?{bingo:config.bingo}:{}),name:config.name,code:snapshot.status==='waiting'?snapshot.code:null,startedAt:snapshot.started_at,host:snapshot.host_id===owner,ready:me?.ready||false,forfeited:me?.forfeited||false,rules:config.rules,patch:config.patch,roster:config.roster,players,team:team?info(team):null,finished};
+  return {id:snapshot.id,status:snapshot.status,mode:config.mode,type:bingo?'bingo':config.type==='yuumi'?'yuumi':'az',...(bingo?{bingo:config.bingo}:{}),name:config.name,code:snapshot.status==='waiting'?snapshot.code:null,startedAt:snapshot.started_at,host:snapshot.host_id===owner,ready:me?.ready||false,forfeited:me?.forfeited||false,rules:config.rules,patch:config.patch,roster:config.roster,players,team:team?info(team):null,finished};
 }
 export async function readLobby(store,id,owner){
   let snapshot=await store.lobbySnapshot(id,owner),view=lobbyView(snapshot,owner);
@@ -91,3 +96,4 @@ export async function multiplayerRoute({path,method,store,riot,owner,readBody,cl
   }
   return {data:await readLobby(store,id,owner)};
 }
+
