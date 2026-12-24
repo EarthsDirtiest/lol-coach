@@ -62,6 +62,35 @@ export const BINGO_PATTERNS=[
 export const BINGO_DEFAULT={size:5,pattern:'classic',layout:'randomized',joker:false};
 export const BINGO_JOKER_WINS=3;
 export const BINGO_NAME='Champion Bingo';
+export const YUUMI_NAME='Yuumi: Five Roles';
+// Versioned, original adventure framing. Champion names are gameplay objectives;
+// the narrative is not presented as official Riot lore.
+export const STORIES=[
+ {id:'lantern-trail',version:1,title:'The Lantern Trail',description:'Five lanterns have gone dark along an old trade route. Follow the trail, restore the lights and guide the travellers home.',ending:'The last lantern shines across the valley. The road is safe again, and the travellers return home beneath a sky full of stars.',chapters:[
+  {title:'The Frozen Pass',champion:'Ashe',role:'BOTTOM',text:'A winter storm has silenced the first lantern. Find a path through the snow and relight the signal.'},
+  {title:'The Forgotten Grove',champion:'Ivern',role:'JUNGLE',text:'The trail disappears into a forest of tangled roots. Follow the faint glow through the trees.'},
+  {title:'The Silent Watchtower',champion:'Garen',role:'TOP',text:'At the edge of the forest stands a watchtower with a dark beacon. Restore the light so the next travellers can find their way.'},
+  {title:'The City of Shadows',champion:'Lux',role:'MIDDLE',text:'A city has been plunged into darkness. Carry the lantern through its winding streets and bring the square back to life.'},
+  {title:'Homeward Bound',champion:'Braum',role:'UTILITY',text:'The last light waits beyond a broken bridge. Help the travellers cross safely and restore the final beacon.'}
+ ]}
+];
+export const fixedType=t=>t==='yuumi'||t==='story';
+export function fixedObjective(type,roster,storyId){
+ if(type==='yuumi'){
+  const c=roster.find(c=>c.id==='Yuumi');if(!c)throw Error('Yuumi is unavailable. Refresh the champion roster.');
+  return {roster:ROLES.map(r=>({...c,role:r.id,objectiveId:r.id})),name:YUUMI_NAME};
+ }
+ if(type==='story'){
+  const story=STORIES.find(s=>s.id===storyId);if(!story)throw Error('Story not found.');
+  const chapters=story.chapters.map((chapter,i)=>{
+   const c=roster.find(c=>c.id===chapter.champion);if(!c)throw Error('A story champion is unavailable. Refresh the champion roster.');
+   return {...c,role:chapter.role,objectiveId:story.id+'-'+(i+1),chapter:chapter.title,description:chapter.text};
+  });
+  return {roster:chapters,name:story.title,story:{id:story.id,version:story.version,title:story.title,description:story.description,ending:story.ending}};
+ }
+ throw Error('Invalid fixed objective.');
+}
+
 export function validateBingo(input={}){
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid bingo settings.');
  const {size=5,pattern='classic',layout='randomized',joker=false}=input;
@@ -129,11 +158,16 @@ export function validatePreferences(input={}){
   if(!Array.isArray(presets)||presets.length>15)throw Error('Save up to 15 presets.');
   return {mode,role,champions,presets:presets.map(p=>{validateRules(p.rules);return {name:cleanName(p.name),rules:{mode:p.rules.mode,roles:p.rules.roles,condition:p.rules.condition,target:p.rules.target},pool:{respectDisabled:Boolean(p.pool?.respectDisabled),ownedOnly:Boolean(p.pool?.ownedOnly),start:Number.isInteger(p.pool?.start)?p.pool.start:null}};})};
 }
-export function createChallenge({rules, roster, account, patch, name, pool={}, type='az', bingo, preferences={}, now=Date.now(), id=globalThis.crypto.randomUUID(), random=Math.random}) {
+export function createChallenge({rules, roster, account, patch, name, pool={}, type='az', bingo, storyId, preferences={}, now=Date.now(), id=globalThis.crypto.randomUUID(), random=Math.random}) {
   validateRules(rules);
   if (!account?.puuid || !account?.region) throw Error('Connect a Riot account first.');
   if (!roster?.length) throw Error('The champion roster is unavailable.');
-  if(!['az','bingo'].includes(type))throw Error('Select a valid challenge type.');
+  if(!['az','bingo','yuumi','story'].includes(type))throw Error('Select a valid challenge type.');
+  if(fixedType(type)){
+   const fixed=fixedObjective(type,roster,storyId);
+   if(rules.condition!=='wins'||rules.target!==1||rules.roles.length!==ROLES.length||!ROLES.every(r=>rules.roles.includes(r.id)))throw Error('This challenge requires one win in each assigned role.');
+   return {id,type,name:cleanName(name??fixed.name),...(fixed.story?{story:fixed.story}:{}),status:'active',account:{...account},patch,startedAt:now,rules:{...rules,roles:[...rules.roles]},roster:fixed.roster,pool:{excluded:[],start:null},matches:{},pauses:[],skips:[],lastSync:null};
+  }
   const normalized=type==='bingo'?eligibleBingoPool(roster,pool,preferences):normalizePool(pool,roster);
   const settings=type==='bingo'?validateBingo(bingo):null;
   if(settings&&(rules.condition!=='wins'||rules.target!==1))throw Error('Bingo squares require one victory.');
@@ -156,20 +190,39 @@ export function mergeMatches(challenge, entries) {
   for (const m of entries) if (m && typeof m.id === 'string' && m.id && Number.isFinite(m.start) && Number.isFinite(m.end)) matches[m.id]=m;
   return {...challenge, matches};
 }
+export function evaluateYuumi(challenge){
+ const slots=challenge.roster.map(c=>({...c,wins:0,losses:0,attempts:0,duration:0,completedAt:null,skippedAt:null,matches:[]}));
+ const activity=[];let ignored=0,completedAt=null;
+ const events=Object.values(challenge.matches||{}).sort((a,b)=>a.end-b.end||a.start-b.start||a.id.localeCompare(b.id));
+ for(const m of events){
+  if(slots.every(s=>s.completedAt!==null))break;
+  const slot=slots.find(s=>s.role===m.role);let reason=matchReason(m,challenge);
+  if(!reason&&(!slot||m.championId!==slot.key))reason='Play Yuumi in one of the five roles';
+  if(!reason&&slot.completedAt!==null)reason='Role already completed';
+  if(reason){ignored++;activity.push({...m,eligible:false,reason});continue;}
+  slot.attempts++;slot.wins+=Number(m.win);slot.losses+=Number(!m.win);slot.duration+=Number(m.duration)||0;slot.matches.push(m.id);
+  if(m.win){slot.completedAt=m.end;completedAt=m.end;}
+  activity.push({...m,eligible:true,reason:m.win?'Role completed':'Loss — try again'});
+ }
+ const completed=slots.filter(s=>s.completedAt!==null).length,finished=completed===slots.length;
+ return {slots,index:completed,current:null,finished,completed,skipped:0,remaining:slots.length-completed,ignored,completedAt:finished?completedAt:null,wins:slots.reduce((a,s)=>a+s.wins,0),losses:slots.reduce((a,s)=>a+s.losses,0),attempts:slots.reduce((a,s)=>a+s.attempts,0),duration:slots.reduce((a,s)=>a+s.duration,0),activity:activity.reverse()};
+}
 export function evaluate(challenge) {
   if(challenge.type==='bingo')return evaluateBingo(challenge);
+  if(challenge.type==='yuumi')return evaluateYuumi(challenge);
   const slots = challenge.roster.map(c => ({...c, wins:0, losses:0, attempts:0, duration:0, completedAt:null, skippedAt:null, matches:[]}));
   let index=0, ignored=0, lastCompletion=challenge.startedAt;
   const events=[...Object.values(challenge.matches||{}).map(m=>({at:m.end,m})),...(challenge.skips||[]).map(s=>({at:s.at,s}))].sort((a,b)=>a.at-b.at||(a.m&&!b.m?-1:!a.m&&b.m?1:0)||(a.m&&b.m?(a.m.start-b.m.start||a.m.id.localeCompare(b.m.id)):0));
   const activity=[];
   for (const event of events) {
     const slot=slots[index];
-    if(event.s){if(slot&&slot.key===event.s.key){slot.skippedAt=event.at;lastCompletion=event.at;index++;}continue;}
+    if(event.s){if(!fixedType(challenge.type)&&slot&&slot.key===event.s.key){slot.skippedAt=event.at;lastCompletion=event.at;index++;}continue;}
     const m=event.m;
     if(!slot)continue;
     let reason=matchReason(m,challenge);
     if(!reason&&m.start<lastCompletion)reason='Started before previous champion was completed or skipped';
     if(!reason&&m.championId!==slot.key)reason='Different champion (expected '+slot.name+')';
+    if(!reason&&slot.role&&m.role!==slot.role)reason='Wrong role (expected '+(ROLES.find(r=>r.id===slot.role)?.label||slot.role)+')';
     if(reason){ignored++;activity.push({...m,eligible:false,reason});continue;}
     slot.attempts++;slot.wins+=Number(m.win);slot.losses+=Number(!m.win);slot.duration+=Number(m.duration)||0;slot.matches.push(m.id);
     activity.push({...m,eligible:true,reason:m.win?'Win':'Loss'});
@@ -198,6 +251,7 @@ export function changeChallenge(challenge,input,now=Date.now()){
     }
     case 'skip':{
       if(c.type==='bingo')throw Error('Bingo squares cannot be skipped.');
+      if(fixedType(c.type))throw Error('Required roles or story chapters cannot be skipped.');
       if(status!=='active'||!p.current||input.key!==p.current.key||input.reason!=='unowned')throw Error('Only the current champion can be skipped as not owned. Refresh and retry.');
       return {...c,skips:[...(c.skips||[]),{key:p.current.key,at:now,reason:'unowned'}]};
     }
@@ -219,3 +273,4 @@ export function normalizeMatch(raw, puuid) {
     win:p.win, remake:Boolean(p.gameEndedInEarlySurrender || duration<300),
     kills:Number(p.kills||0), deaths:Number(p.deaths||0), assists:Number(p.assists||0) };
 }
+

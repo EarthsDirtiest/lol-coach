@@ -22,6 +22,12 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
   const rpc=(name,args={})=>request({},'POST',args,'rpc/'+name);
   return {
     optimization:opt,
+    async friendList(){return rpc('odyssey_friends_snapshot',{p_owner:ownerId})},
+    async friendAction(action,{id=null,code=null,lobbyId=null}={}){
+      const result=await rpc('odyssey_friend_action',{p_owner:ownerId,p_action:action,p_id:id,p_code:code,p_lobby:lobbyId});
+      if(result?.error)throw new HttpError(result.status||409,result.error);
+      return result;
+    },
     async lobbyList(){return rpc('odyssey_lobby_list',{p_owner:ownerId})},
     async lobbySnapshot(id,owner=ownerId){return rpc('odyssey_lobby_snapshot',{p_owner:owner,p_id:id})},
     async lobbyAction(action,{id=null,code=null,config=null,ready=null}={},owner=ownerId){
@@ -66,4 +72,5 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
     async saveProfile(account,confirmReset=false){if(!ownerId)throw new HttpError(401,'Sign in first.');const result=await rpc('odyssey_link_riot',{p_owner:ownerId,p_account:account,p_confirm_reset:confirmReset});if(result?.error)throw new HttpError(result.status||409,result.error);return result},
   };
 }
+
 

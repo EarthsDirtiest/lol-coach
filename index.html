@@ -12,14 +12,15 @@
       location.replace('https:' + location.href.slice(location.protocol.length));
     }
   </script>
-  <link rel="stylesheet" href="./styles.css?v=20261224-ui">
-  <script type="module" src="./app.js?v=20261224-ui"></script>
+  <link rel="stylesheet" href="./styles.css?v=20261224-social">
+  <script type="module" src="./app.js?v=20261224-social"></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="#" aria-label="Rift Odyssey home"><span class="brand-mark">✦</span><span>RIFT<span class="brand-accent">ODYSSEY</span><small>CHAMPION CHALLENGES</small></span></a>
     <div class="top-actions"><button class="ghost" id="account-btn">Connect Riot account</button><button class="icon-btn" id="settings-btn" title="Connection settings" aria-label="Connection settings">⚙</button></div>
   </header>
+  <nav id="main-nav" class="main-nav" aria-label="Main navigation" hidden></nav>
   <main id="app" class="main" aria-live="polite"></main>
   <footer>Rift Odyssey isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.</footer>
   <dialog id="modal"><div id="modal-body"></div></dialog>
