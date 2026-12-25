@@ -337,3 +337,24 @@ test('challenge tabs make online lobbies visible and group removable history sep
  await h.act('mp-refresh');assert.doesNotMatch(h.root.innerHTML,/Forfeited race/);
  await h.act('home');assert.match(h.root.innerHTML,/Your challenges/);assert.match(h.root.innerHTML,/Online lobbies/);
 });
+
+test('player profile displays safe read-only progress, tabs, privacy and revocation', async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ h.run(`multiUser=true;authSession={user:{id:'test'}};accessState='approved';qolReady=true;friendsEnabled=true;cloud=true;
+ let profileCalls=[],profileDenied=false,profileVisibility='friends';
+ const fakeRun={id:'run-a',name:'Friend challenge',type:'az',status:'active',total:3,patch:'test',rules:{mode:'draft',roles:['TOP'],condition:'wins',target:1},progress:{completed:1,skipped:1,finished:false,wins:1,losses:1,attempts:2,current:'Braum',slots:[{id:'Ahri',name:'Ahri',completedAt:12345},{id:'Ashe',name:'Ashe',skippedAt:13000},{id:'Braum',name:'Braum'}]}};
+ authClient={rpc:async(name,args)=>{profileCalls.push({name,args});if(profileDenied)return {data:{error:'Profile unavailable.'}};if(args.p_visibility)profileVisibility=args.p_visibility;return {data:{self:!args.p_riot_id,name:'Friend',tag:'EUW',friend:true,visibility:profileVisibility,challenges:[fakeRun,{...fakeRun,id:'story',type:'story',name:'Campaign',progress:{...fakeRun.progress,current:null,slots:[]}}],friends:[]}}}};
+ view='friends';friendState={code:'123',friends:[{id:'f',name:'Friend',tag:'EUW',status:'accepted',linked:true}],invites:[]};render();`);
+ assert.match(h.root.innerHTML,/data-player-profile="Friend#EUW"/);
+ await h.run("openPlayerProfile('Friend#EUW')");
+ assert.match(h.root.innerHTML,/Friend#EUW/);assert.match(h.root.innerHTML,/1 \/ 3 champions/);
+ assert.doesNotMatch(h.root.innerHTML,/profile-visibility|data-open=|data-act="sync"/);
+ h.run("playerProfileTab='challenges';render()");assert.match(h.root.innerHTML,/1 skipped/);assert.match(h.root.innerHTML,/View progress details/);assert.match(h.root.innerHTML,/Braum/);
+ h.run("playerProfileTab='campaigns';render()");assert.match(h.root.innerHTML,/Story objectives and chapters are hidden/);assert.doesNotMatch(h.root.innerHTML,/Braum/);
+ h.run("profileDenied=true");await h.run("loadPlayerProfile({quiet:true})");assert.match(h.root.innerHTML,/Profile unavailable/);assert.doesNotMatch(h.root.innerHTML,/Friend challenge/);
+ h.run("profileDenied=false");await h.run("openPlayerProfile()");
+ assert.match(h.root.innerHTML,/Profile visibility/);await h.run("loadPlayerProfile({visibility:'private'})");
+ assert.equal(h.run("profileCalls.at(-1).args.p_visibility"),'private');
+ assert.equal(h.run("playerProfile.visibility"),'private');assert.match(h.root.innerHTML,/value="private" selected/);
+});

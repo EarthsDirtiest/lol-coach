@@ -32,3 +32,12 @@ Retest with two signed-in accounts: send and accept a request while both are on 
 ## Online lobby categories and cleanup
 
 Apply `supabase/lobby-list.sql` after `supabase/social-live.sql` and before the matching Worker/frontend release. The Challenges page now has prominent Solo challenges and Online lobbies subcategories. The online list sorts active/waiting lobbies above past ones and labels a player's own forfeiture separately from a globally active lobby. Closed, completed or personally forfeited lobbies can be removed from **that player's list**; the service persists a private hide record and signals the player's other sessions. It does not remove membership, matches, scores or other players' lobby access. Attempts to hide an active/waiting lobby without forfeiting are rejected by the database. Test on two accounts and check that removing a closed/forfeited lobby never affects the other account.
+
+### Player profiles
+
+Open **Friends → View profile**, use **Find a player profile** with an exact Riot ID, or select **Profile** beside a lobby participant. The signed-in player's profile is accessible under **Profile → View my player profile**.
+
+- Overview, challenge details, campaign completion, derived achievement milestones, recent completed objectives and visible friends.
+- Existing verified compact challenge progress is projected by an authenticated database RPC; no Riot API requests, raw account identifiers or match records are shared. Co-op entries show only the player's personal run, not the combined team progress.
+- Profile visibility defaults to Friends only; Public allows other signed-in players with linked Riot accounts, and Private allows only the owner. Every refresh rechecks privacy, friendship and Riot-account linking. Profiles refresh every ten seconds while open.
+- Apply `supabase/player-profiles.sql` before publishing the frontend. The public RPC invokes an internal function in the non-exposed `odyssey_private` schema. The profile settings table and challenge data have no direct browser access.
