@@ -71,11 +71,15 @@ export async function multiplayerRoute({path,method,store,riot,owner,readBody,cl
     if(!/^[A-F0-9]{12}$/.test(code))throw new HttpError(400,'Enter a valid 12-character invite code.');
     const {id}=await store.lobbyAction('join',{code});return {data:await readLobby(store,id,owner)};
   }
-  const match=path.match(/^\/api\/lobbies\/([^/]+)(?:\/(ready|start|leave|sync|joker))?$/);
+  const match=path.match(/^\/api\/lobbies\/([^/]+)(?:\/(ready|start|leave|sync|joker|hide))?$/);
   if(!match||!uuid.test(match[1]))throw new HttpError(404,'Lobby endpoint not found.');
   const [,id,action]=match;
   if(!action&&method==='GET')return {data:await readLobby(store,id,owner)};
   if(!action||method!=='POST')throw new HttpError(404,'Lobby endpoint not found.');
+  if(action==='hide'){
+    await store.hideLobby(id);
+    return {data:{lobbies:await store.lobbyList()}};
+  }
   if(action==='joker'){
     const input=await readBody(),snapshot=await store.lobbySnapshot(id,owner);if(!snapshot)throw new HttpError(404,'Lobby not found.');
     const member=snapshot.members.find(m=>m.owner_id===owner);

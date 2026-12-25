@@ -29,6 +29,7 @@ export function supabaseStore(env,fetcher=(...args)=>globalThis.fetch(...args),o
       return result;
     },
     async lobbyList(){return rpc('odyssey_lobby_list',{p_owner:ownerId})},
+    async hideLobby(id){const result=await rpc('odyssey_hide_lobby',{p_owner:ownerId,p_id:id});if(result?.error)throw new HttpError(result.status||409,result.error);return result},
     async lobbySnapshot(id,owner=ownerId){return rpc('odyssey_lobby_snapshot',{p_owner:owner,p_id:id})},
     async lobbyAction(action,{id=null,code=null,config=null,ready=null}={},owner=ownerId){
       const result=await rpc('odyssey_lobby_action',{p_owner:owner,p_action:action,p_id:id,p_code:code,p_config:config,p_ready:ready});

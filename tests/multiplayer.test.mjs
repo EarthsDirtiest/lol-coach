@@ -39,3 +39,27 @@ test('authenticated worker uses verified owner, protects internal challenges, an
  assert.equal((await req('/api/challenges/'+id+'/manage','a','POST',{action:'skip'})).status,409);assert.equal((await req('/api/challenges/'+id,'a','DELETE')).status,409);
  assert.equal((await req('/api/lobbies/'+id+'/finish','a','POST',{})).status,404);
 });
+
+test('hide lobby uses verified ownership, returns canonical list and rejects unsupported methods',async()=>{
+ const calls=[],env={AUTH_ENABLED:'true',AUTH_ALLOW_PUBLIC:'true',OPTIMIZATION_ENABLED:'true',SUPABASE_URL:'https://test.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test'};
+ const worker=makeWorker({fetcher:async(_url,opts)=>Response.json({id:opts.headers.Authorization==='Bearer a'?a:b,role:'authenticated',email_confirmed_at:'2026-01-01'}),storeFactory:(_env,_fetch,owner)=>({
+  hideLobby:async(lobbyId)=>{calls.push({owner,lobbyId});if(owner!==a)throw new HttpError(409,'You are still playing this lobby.');},
+  lobbyList:async()=>[{id:'another-lobby',status:'active'}]
+ }),riotFactory:()=>({})});
+ const send=(owner,method='POST',lobbyId=id)=>worker.fetch(new Request('https://test/api/lobbies/'+lobbyId+'/hide',{method,headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({owner_id:b})}:{})}),env);
+ const result=await send('a');assert.equal(result.status,200);assert.deepEqual(await result.json(),{lobbies:[{id:'another-lobby',status:'active'}]});
+ assert.deepEqual(calls[0],{owner:a,lobbyId:id});
+ assert.equal((await send('b')).status,409);
+ assert.equal((await send('a','GET')).status,404);
+ assert.equal((await send('a','POST','bad-id')).status,404);
+ assert.equal(calls.length,2);
+});
+
+test('hide RPC is scoped to the signed-in user and propagates membership/state denial',async()=>{
+ const {supabaseStore}=await import('../worker/store.mjs');
+ let sent,ok=true;
+ const store=supabaseStore({AUTH_ENABLED:'true',OPTIMIZATION_ENABLED:'true',SUPABASE_URL:'https://test.supabase.co',SUPABASE_SECRET_KEY:'sb_secret_test'},async(url,opts)=>{sent={url,body:JSON.parse(opts.body)};return Response.json(ok?{ok:true}:{status:404,error:'Lobby not found.'})},a);
+ await store.hideLobby(id);
+ assert.match(sent.url,/rpc\/odyssey_hide_lobby/);assert.deepEqual(sent.body,{p_owner:a,p_id:id});
+ ok=false;await assert.rejects(store.hideLobby(id),e=>e.status===404);
+});

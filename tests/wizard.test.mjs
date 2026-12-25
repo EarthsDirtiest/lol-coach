@@ -317,3 +317,23 @@ test('open lobby updates on live signal and disconnected fallback; quiet reads d
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(h.run('lobby.ready'),false,'stale response cannot undo ready action');
 });
+
+test('challenge tabs make online lobbies visible and group removable history separately',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ h.run(`multiUser=true;authSession={user:{id:'test'}};accessState='approved';optimizationActive=true;friendsEnabled=true;cloud=true;qolReady=true;view='home';
+ const base={name:'Lobby',type:'az',mode:'coop',created_at:'2026-12-24T11:00:00Z',players:2};
+ let serverLobbies=[{...base,id:'active',status:'active',name:'Active race'},{...base,id:'waiting',status:'waiting',name:'Waiting lobby'},{...base,id:'closed',status:'cancelled',name:'Closed lobby'},{...base,id:'forfeited',status:'active',forfeited:true,name:'Forfeited race'},{...base,id:'completed',status:'finished',name:'Completed game'}];
+ let apiCalls=[];getAPI=async(path,method)=>{apiCalls.push({path,method});if(path.endsWith('/hide'))serverLobbies=serverLobbies.filter(x=>x.id!==path.split('/')[3]);return{lobbies:serverLobbies}};render();`);
+ assert.match(h.root.innerHTML,/Solo challenges/);assert.match(h.root.innerHTML,/Online lobbies/);
+ await h.act('mp-home');
+ const active=h.root.innerHTML.split('Past lobbies')[0],past=h.root.innerHTML.split('Past lobbies')[1];
+ assert.match(active,/Active race/);assert.match(active,/Waiting lobby/);assert.doesNotMatch(active,/Remove from list/);
+ for(const name of ['Closed lobby','Forfeited race','Completed game'])assert.ok(past.includes(name),name);
+ assert.equal((past.match(/Remove from list/g)||[]).length,3);assert.match(past,/Forfeited/);
+ await h.run("hideLobbyFromList('active')");assert.equal(h.run("apiCalls.filter(c=>c.path.endsWith('/hide')).length"),0);
+ await h.run("hideLobbyFromList('forfeited')");assert.doesNotMatch(h.root.innerHTML,/Forfeited race/);assert.match(h.root.innerHTML,/Active race/);
+ assert.equal(h.run("apiCalls.at(-1).path"),'/api/lobbies/forfeited/hide');
+ await h.act('mp-refresh');assert.doesNotMatch(h.root.innerHTML,/Forfeited race/);
+ await h.act('home');assert.match(h.root.innerHTML,/Your challenges/);assert.match(h.root.innerHTML,/Online lobbies/);
+});
