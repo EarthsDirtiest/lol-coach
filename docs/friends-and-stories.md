@@ -20,3 +20,11 @@ Friendships belong to the Rift Odyssea account, not its linked Riot ID. Share a 
 Add a new unique ID and version to the `STORIES` catalog in `engine.js` with the title, description, ending, and chapters (title, champion's Data Dragon ID, role ID, narrative text). The Worker freezes the chapter objectives and introductory/ending text upon creation; active older runs remain unchanged. The frontend library automatically renders available stories. Narrative should be original and not presented as official Riot lore. No SQL change is needed when adding new stories.
 
 For an end-to-end live test, use two signed-in players: share a friend code, accept the request, create a private lobby, accept an invitation, ready both players and start. Verify a legitimate correct-role match advances Yuumi or a story; duplicate/wrong-role/wrong-champion matches do not advance. These checks complement automated tests and rollback-only database verification.
+
+## Live friends and multiplayer updates
+
+Apply `supabase/social-live.sql` before deploying the Worker and frontend update. It adds an owner-only realtime invalidation table and a bounded exact-identifier lookup. Existing friend codes, friendships, invites and lobbies stay intact. The browser subscribes only to its own opaque revision; it still reads canonical social state from the authenticated Worker. A periodic fallback (5 seconds for open lobbies, 8 seconds for the Friends page, 20 seconds elsewhere for friends) and foreground catch-up cover disconnected sockets. Active lobby progress continues to be refreshed without extra Riot API calls.
+
+Players can enter their friend's full Riot ID (`Name#TAG`, case-insensitive), exact verified registration email, or existing friend code. Both need an existing linked Riot profile. Partial or ambiguous searches are rejected; email addresses are never returned or displayed to other players. Identity lookups, including misses, are limited to 25 attempts per hour per requester, in addition to the existing friendship limits. No email invitations are sent to non-users.
+
+Retest with two signed-in accounts: send and accept a request while both are on Friends; invite to a waiting co-op lobby, accept, ready, start, leave; verify the other browser updates without reloading. Repeat with the realtime socket disconnected and when returning from a background tab.

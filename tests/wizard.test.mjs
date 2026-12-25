@@ -270,3 +270,50 @@ test('friends view shows inbound requests, invitations and accepted friends; Cha
  await h.run("doFriendAction('challenge','friend')");
  assert.match(h.root.innerHTML,/Choose your challenge/);assert.equal(h.run("wizard.playerMode"),'multi');assert.equal(h.run("wizard.inviteFriend.id"),'friend');
 });
+
+test('realtime friend changes update the open Friends screen, nav, notices and preserve the request draft',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ h.run(`multiUser=true;authSession={user:{id:'test'}};accessState='approved';optimizationActive=true;friendsEnabled=true;cloud=true;qolReady=true;
+ view='friends';friendDraft='Searching#EUW';let server={code:'A'.repeat(24),friends:[],invites:[]},calls=0,callbacks={},status,unsubscribed=false;
+ getAPI=async(path)=>{if(path==='/api/friends'){calls++;return structuredCloneShim(server)}throw Error('Unexpected request '+path)};
+ function structuredCloneShim(x){return JSON.parse(JSON.stringify(x))}
+ authClient={channel(){return {on(kind,filter,cb){callbacks[filter.event]=cb;return this},subscribe(cb){status=cb;cb('SUBSCRIBED');return this}}},removeChannel(){unsubscribed=true}};
+ render();socialTick();`);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(h.root.innerHTML,/PlayerName#TAG/);
+ h.run(`server.friends=[{id:'r',name:'Duo',tag:'EUW',linked:true,status:'pending',incoming:true}];callbacks.INSERT();socialTick();`);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(h.root.innerHTML,/Duo#EUW/);assert.match(h.root.innerHTML,/Wants to be friends/);
+ assert.match(h.root.innerHTML,/value="Searching#EUW"/);
+ assert.match(h.element('#main-nav').innerHTML,/Friends \(1\)/);
+ assert.match(h.element('#toast').textContent,/sent you a friend request/);
+ h.run(`server.friends=[{id:'r',name:'Duo',tag:'EUW',linked:true,status:'accepted'}];server.invites=[{id:'i',name:'Duo',tag:'EUW',lobbyName:'Co-op night'}];callbacks.UPDATE();socialTick();`);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(h.root.innerHTML,/My friends \(1\)/);assert.match(h.root.innerHTML,/Co-op night/);
+ assert.match(h.element('#toast').textContent,/invited you/);
+ h.run(`stopSocialUpdates();`);assert.equal(h.run('unsubscribed'),true);
+});
+
+test('open lobby updates on live signal and disconnected fallback; quiet reads do not lock ready actions',async()=>{
+ const h=appHarness(await readFile(new URL('../app.js',import.meta.url),'utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ h.run(`multiUser=true;authSession={user:{id:'test'}};accessState='approved';optimizationActive=true;friendsEnabled=true;cloud=true;qolReady=true;view='lobby';
+ let serverLobby={id:'l',name:'Co-op test',mode:'coop',status:'waiting',code:'ABCD12345678',host:true,ready:true,players:[{name:'Test',tag:'EUW',you:true,host:true,ready:true}],roster,patch,rules:{mode:'draft',roles:['TOP'],condition:'wins',target:1}};
+ lobby=serverLobby;friendState={code:'A'.repeat(24),friends:[],invites:[]};let calls=0,hold=null;
+ getAPI=async(path,method)=>{if(path==='/api/friends')return friendState;if(path==='/api/lobbies/l'){calls++;return JSON.parse(JSON.stringify(serverLobby))}if(path.endsWith('/ready'))return {...serverLobby,ready:false};throw Error('Unexpected '+path)};
+ socialLive=true;socialDirtyFriends=false;lastFriendsRefresh=Date.now();lastLobbyRefresh=Date.now();socialDirtyLobby=false;render();`);
+ assert.equal(h.button('act','mp-start').disabled,true);
+ h.run(`serverLobby={...serverLobby,players:[...serverLobby.players,{name:'Duo',tag:'EUW',ready:true}]};socialDirtyLobby=true;socialTick();`);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(h.root.innerHTML,/2 \/ 8 players/);assert.equal(h.button('act','mp-start').disabled,false);
+ h.run(`socialLive=false;serverLobby={...serverLobby,players:[serverLobby.players[0],{...serverLobby.players[1],ready:false}]};lastLobbyRefresh=Date.now()-6000;socialTick();`);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(h.root.innerHTML,/1 of 2 ready/);assert.equal(h.button('act','mp-start').disabled,true);
+ h.run(`getAPI=async(path,method)=>path.endsWith('/ready')?{...serverLobby,ready:false}:path==='/api/lobbies/l'?new Promise(resolve=>{hold=resolve}):friendState;socialDirtyLobby=true;socialTick();`);
+ assert.equal(h.run('lobbyRefreshing'),true);assert.equal(h.run('lobbyLoading'),false);
+ await h.act('mp-ready');assert.equal(h.run('lobby.ready'),false);
+ h.run('hold(serverLobby)');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.run('lobby.ready'),false,'stale response cannot undo ready action');
+});

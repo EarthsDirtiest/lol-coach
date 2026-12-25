@@ -35,3 +35,17 @@ test('accepting lobby invitation returns canonical lobby view instead of exposin
  const result=await friendsRoute({path:'/api/friends/action',method:'POST',store,owner:a,readBody:async()=>({action:'join',id:fid})});
  assert.equal(result.data.lobby.id,lobby);assert.equal(result.data.lobby.players.length,2);assert.equal(result.data.lobby.players.find(p=>p.you).name,'Me');assert.ok(!JSON.stringify(result.data).includes(a));
 });
+
+test('friend requests accept exact Riot IDs, email and legacy codes without exposing the lookup',async()=>{
+ const calls=[],snapshot={code:'A'.repeat(24),friends:[],invites:[]};
+ const store={friendAction:async(action,args)=>{calls.push({action,args});return {ok:true}},friendList:async()=>snapshot};
+ const send=identifier=>friendsRoute({path:'/api/friends/action',method:'POST',store,owner:a,readBody:async()=>({action:'request',identifier,owner:b})});
+ assert.deepEqual((await send('  Player Name#EUW  ')).data,snapshot);
+ assert.equal(calls.at(-1).args.code,'riot:Player Name#EUW');
+ assert.deepEqual((await send('Person@example.test')).data,snapshot);
+ assert.equal(calls.at(-1).args.code,'email:Person@example.test');
+ await send('AAAA-AAAA-AAAA-AAAA-AAAA-AAAA');
+ assert.equal(calls.at(-1).args.code,'A'.repeat(24));
+ for(const invalid of ['Player Name','Player#','Player#TAG#Extra','not-an-email@','x'.repeat(255),'a\n#EUW'])await assert.rejects(send(invalid),e=>e.status===400);
+ assert.equal(calls.length,3);
+});

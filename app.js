@@ -16,6 +16,8 @@ let preferences=(()=>{try{return validatePreferences(persisted.preferences||{})}
 let archivedAccount=null,accountBusy=false,setupRequired=false,preferencesLoading=false,setupBusy=false,setupError='',setupRole='',setupMode='';
 let friendsEnabled=false,specialChallenges=!hosted&&!cloud,friendState={code:null,friends:[],invites:[]},friendsLoading=false,friendsBusy=false,friendsError='',lastFriendsRefresh=0,storyMode='draft';
 let lobby=null,lobbies=[],lobbyLoading=false,lobbyBusy=false,lobbyError='',lastLobbyRefresh=0;
+let friendDraft='',friendEpoch=0,friendSnapshotKnown=false,friendsManualLoading=false,friendReadPromise=null,lobbyEpoch=0,lobbyRefreshing=false,lobbyLoadSeq=0;
+let socialChannel=null,socialLive=false,socialDirtyFriends=true,socialDirtyLobby=true;
 let view=selected?'challenge':'home', wizard=null, syncing=false, syncError='', rosterError='', syncMessage='', filter='', rosterExpanded=false, matchesExpanded=false;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const save=()=>{
@@ -75,7 +77,7 @@ async function refreshCloud(){
     const data=await getAPI('/api/challenges'+(requested?'?detail='+encodeURIComponent(requested):''));
     if(!cloud||generation!==authGeneration)return;
     detectProgress(challenges,data.challenges);challenges=data.challenges;if(profile){account=profile.account;archivedAccount=profile.archivedAccount||null;optimizationActive=Boolean(profile.optimized);adminAllowed=Boolean(profile.admin);}lastCloudRefresh=Date.now();
-    if(profile&&!account){lobby=null;lobbies=[];friendState={...friendState,code:null,invites:[]};if(['lobby','multiplayer','challenge'].includes(view))view='home';}
+    if(profile&&!account){++lobbyEpoch;lobby=null;lobbies=[];friendState={...friendState,code:null,invites:[]};if(['lobby','multiplayer','challenge'].includes(view))view='home';}
     if(!challenges.some(c=>c.id===selected)){selected=challenges[0]?.id||null;if(view==='challenge'&&!selected)view='home';}
     syncError='';save();if(multiUser&&wasPending){loadRoster();loadPreferences();}
   }catch(e){if(generation===authGeneration)syncError=e.message;}
@@ -270,28 +272,49 @@ function renderFixedChallenge(c,p){
  bind();
 }
 const friendName=f=>f.linked===false?'Riot account unlinked':(f.name?f.name+(f.tag?'#'+f.tag:''):'Friend');
+function updateFriendSnapshot(data,announce=false){
+ const before=friendState;
+ if(announce&&friendSnapshotKnown){
+  for(const f of data.friends){
+   const old=before.friends.find(x=>x.id===f.id);
+   if(f.status==='pending'&&f.incoming&&(!old||old.status!=='pending'||!old.incoming))notifyUser(friendName(f)+' sent you a friend request.');
+   if(f.status==='accepted'&&old?.status==='pending'&&!old.incoming)notifyUser(friendName(f)+' accepted your friend request.');
+  }
+  for(const i of data.invites)if(!before.invites.some(x=>x.id===i.id))notifyUser(friendName(i)+' invited you to '+i.lobbyName+'.');
+ }
+ friendState=data;friendSnapshotKnown=true;
+ return JSON.stringify(before)!==JSON.stringify(data);
+}
 async function loadFriends({quiet=false}={}){
- if(!friendsEnabled||!authSession||accessState!=='approved'||friendsLoading||friendsBusy)return;
- const generation=authGeneration;friendsLoading=true;friendsError='';if(!quiet&&view==='friends')render();
- try{const data=await getAPI('/api/friends');if(generation===authGeneration){friendState=data;lastFriendsRefresh=Date.now();}}
- catch(e){if(generation===authGeneration)friendsError=e.message;}
- finally{if(generation===authGeneration){friendsLoading=false;if(!quiet&&view==='friends')render();else renderNav()}}
+ if(!friendsEnabled||!authSession||authRecovery||accessState!=='approved'||friendsBusy||accountBusy)return;
+ if(friendsLoading)return friendReadPromise?.catch(()=>{});
+ const generation=authGeneration,epoch=friendEpoch,oldError=friendsError;
+ friendsLoading=true;friendsManualLoading=!quiet;lastFriendsRefresh=Date.now();socialDirtyFriends=false;if(!quiet&&view==='friends')render();
+ let changed=false;
+ try{friendReadPromise=getAPI('/api/friends');const data=await friendReadPromise;if(generation===authGeneration&&epoch===friendEpoch){changed=updateFriendSnapshot(data,true);friendsError='';}}
+ catch(e){if(generation===authGeneration&&epoch===friendEpoch)friendsError=e.message;}
+ finally{if(generation===authGeneration){friendsLoading=false;friendsManualLoading=false;friendReadPromise=null;if(view==='friends'&&!quiet)render();else if(epoch===friendEpoch){if(view==='friends'&&(changed||oldError!==friendsError))render();else if(changed)renderNav();}}}
 }
 function friendButton(action,id,label,primary=false,disabled=false){return '<button class="'+(primary?'primary':'ghost')+'" data-friend-action="'+esc(action)+'" data-friend-id="'+esc(id)+'" '+(friendsBusy||disabled?'disabled':'')+'>'+esc(label)+'</button>';}
 function renderFriends(){
+ const previousInput=$('#friend-request-form input');
+ const restoreFocus=previousInput&&document.activeElement===previousInput;
+ const selection=restoreFocus?[previousInput.selectionStart,previousInput.selectionEnd]:null;
  const accepted=friendState.friends.filter(f=>f.status==='accepted'),incoming=friendState.friends.filter(f=>f.status==='pending'&&f.incoming),outgoing=friendState.friends.filter(f=>f.status==='pending'&&!f.incoming);
  const row=(name,meta,buttons)=>'<article class="card friend-row"><div class="friend-avatar" aria-hidden="true">'+esc(name.slice(0,1).toUpperCase())+'</div><div class="friend-name"><h3>'+esc(name)+'</h3><p class="small">'+esc(meta)+'</p></div><div class="row">'+buttons+'</div></article>';
- app.innerHTML='<div class="heading-row"><div><h1>Friends</h1><p class="muted">Add a player once, then challenge them without sharing lobby codes.</p></div><button class="ghost" data-act="friend-refresh" '+(friendsLoading||friendsBusy?'disabled':'')+'>'+(friendsLoading?'Refreshing…':'Refresh')+'</button></div>'+
+ app.innerHTML='<div class="heading-row"><div><h1>Friends</h1><p class="muted">Add a player once, then challenge them without sharing lobby codes.</p></div><button class="ghost" data-act="friend-refresh" '+(friendsManualLoading||friendsBusy?'disabled':'')+'>'+(friendsManualLoading?'Refreshing…':'Refresh')+'</button></div>'+
  (friendsError?'<div class="notice error" role="alert">'+esc(friendsError)+'</div>':'')+
  (!account?'<div class="notice">Link your Riot account to add friends or join a lobby. <button class="ghost" data-act="connect">Link Riot account</button></div>':'')+
  (friendState.invites.length?'<section class="section"><h2>Lobby invitations</h2><div class="friends-list">'+friendState.invites.map(i=>row(friendName(i),'Invited you to '+i.lobbyName,friendButton('join',i.id,'Join lobby',true,!account)+friendButton('dismiss',i.id,'Dismiss'))).join('')+'</div></section>':'')+
  (incoming.length?'<section class="section"><h2>Friend requests</h2><div class="friends-list">'+incoming.map(f=>row(friendName(f),'Wants to be friends',friendButton('accept',f.id,'Accept',true)+friendButton('decline',f.id,'Decline'))).join('')+'</div></section>':'')+
- '<section class="section"><div class="section-head"><h2>My friends ('+accepted.length+')</h2></div><div class="friends-list">'+(accepted.length?accepted.map(f=>row(friendName(f),f.linked?'Riot account linked':'Temporarily unavailable',friendButton('challenge',f.id,'Challenge',true,!account||!f.linked)+friendButton('remove',f.id,'Remove'))).join(''):'<article class="card progress-card"><h3>No friends yet</h3><p class="muted">Ask a player for their friend code and send a request. Once accepted, they will appear here.</p></article>')+'</div></section>'+
- '<section class="section social-add"><article class="card"><h2>Add a friend</h2><form id="friend-request-form" class="form"><label>Friend code<input name="code" maxlength="32" autocomplete="off" placeholder="24-character code" required '+(!account||friendsBusy?'disabled':'')+'></label><button class="primary" type="submit" '+(!account||friendsBusy?'disabled':'')+'>Send friend request</button></form></article><article class="card"><h2>Your friend code</h2><p class="muted">Share this code with people you want to add.</p>'+(friendState.code?'<div class="row"><input class="friend-code" readonly value="'+esc(friendState.code)+'" aria-label="Your friend code"><button class="ghost" data-act="friend-copy">Copy</button></div>':'<p class="small">'+(friendsLoading?'Loading…':'Link a Riot account or refresh to see your code.')+'</p>')+'</article></section>'+
+ '<section class="section"><div class="section-head"><h2>My friends ('+accepted.length+')</h2></div><div class="friends-list">'+(accepted.length?accepted.map(f=>row(friendName(f),f.linked?'Riot account linked':'Temporarily unavailable',friendButton('challenge',f.id,'Challenge',true,!account||!f.linked)+friendButton('remove',f.id,'Remove'))).join(''):'<article class="card progress-card"><h3>No friends yet</h3><p class="muted">Enter a player&#39;s Riot ID to send a request. Once accepted, they will appear here.</p></article>')+'</div></section>'+
+ '<section class="section social-add"><article class="card"><h2>Add a friend</h2><form id="friend-request-form" class="form"><label>Riot ID, email or friend code<input name="identifier" maxlength="254" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="PlayerName#TAG" value="'+esc(friendDraft)+'" required '+(!account||friendsBusy?'disabled':'')+'></label><button class="primary" type="submit" '+(!account||friendsBusy?'disabled':'')+'>Send friend request</button></form></article><article class="card"><h2>Your friend code</h2><p class="muted">Share this code with people you want to add.</p>'+(friendState.code?'<div class="row"><input class="friend-code" readonly value="'+esc(friendState.code)+'" aria-label="Your friend code"><button class="ghost" data-act="friend-copy">Copy</button></div>':'<p class="small">'+(friendsLoading?'Loading…':'Link a Riot account to see your code.')+'</p>')+'</article></section>'+
  (outgoing.length?'<section class="section"><h2>Sent requests</h2><div class="friends-list">'+outgoing.map(f=>row(friendName(f),'Pending',friendButton('remove',f.id,'Cancel request'))).join('')+'</div></section>':'');
  bind();
  app.querySelectorAll('[data-friend-action]').forEach(b=>b.onclick=()=>doFriendAction(b.dataset.friendAction,b.dataset.friendId));
- const form=$('#friend-request-form');if(form)form.onsubmit=e=>{e.preventDefault();doFriendAction('request',null,{code:new FormData(form).get('code')})};
+ const form=$('#friend-request-form');if(form)form.onsubmit=e=>{e.preventDefault();friendDraft=new FormData(form).get('identifier')||'';doFriendAction('request',null,{identifier:friendDraft})};
+ const input=$('#friend-request-form input');if(input){input.oninput=()=>{friendDraft=input.value};if(restoreFocus&&!friendsBusy){input.focus?.();if(selection[0]!=null&&selection[1]!=null)input.setSelectionRange?.(...selection);}}
+
 }
 async function doFriendAction(action,id,extra={}){
  if(!friendsEnabled||friendsBusy||!authSession)return;
@@ -301,18 +324,19 @@ async function doFriendAction(action,id,extra={}){
   startWizard();wizard.playerMode='multi';wizard.multiplayerMode='race';wizard.step=1;wizard.inviteFriend={id,name:friendName(friend)};render();return;
  }
  if(action==='remove'&&!confirm('Remove this friend or cancel the friend request?'))return;
- const generation=authGeneration;friendsBusy=true;friendsError='';if(view==='friends')render();
+ const generation=authGeneration;++friendEpoch;friendsBusy=true;friendsError='';if(action==='join')++lobbyEpoch;if(view==='friends')render();
  try{
   const result=await getAPI('/api/friends/action','POST',{action,id,...extra});
   if(generation!==authGeneration)return;
   if(action==='join'){lobby=result.lobby;view='lobby';lastLobbyRefresh=Date.now();lobbyError='';if(modal.open)modal.close();friendState.invites=friendState.invites.filter(i=>i.id!==id);}
-  else friendState=result;
+  else updateFriendSnapshot(result);
+  if(action==='request')friendDraft='';
   toast(({request:'Friend request sent.',accept:'Friend added.',decline:'Friend request declined.',remove:'Friend removed.',invite:'Lobby invitation sent.',join:'Joined friend’s lobby.',dismiss:'Invitation dismissed.'})[action]||'Saved.');
  }catch(e){if(generation===authGeneration){friendsError=e.message;toast(e.message);}}
- finally{if(generation===authGeneration){friendsBusy=false;render();}}
+ finally{if(generation===authGeneration){friendsBusy=false;socialDirtyFriends=true;socialDirtyLobby=true;render();}}
 }
 async function inviteFriendsDialog(){
- if(!friendsEnabled||!lobby?.host||lobby.status!=='waiting'||friendsLoading||friendsBusy)return;
+ if(!friendsEnabled||!lobby?.host||lobby.status!=='waiting'||friendsBusy)return;
  const id=lobby.id,generation=authGeneration;await loadFriends({quiet:true});
  if(generation!==authGeneration||view!=='lobby'||lobby?.id!==id||lobby.status!=='waiting')return;
  const eligible=friendState.friends.filter(f=>f.status==='accepted'&&f.linked&&!lobby.players.some(p=>p.name===f.name&&p.tag===f.tag));
@@ -433,28 +457,35 @@ function renderWizard(){
 }
 function bind(){app.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{selected=b.dataset.open;view='challenge';filter='';slotFilter='all';matchFilter='all';rosterExpanded=false;matchesExpanded=false;syncError='';syncMessage='';save();render();if(optimizationActive)refreshCloud();else sync()});app.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>act(b.dataset.act))}
 async function act(a){if(accountBusy)return;if(['story-objective','story-reread','story-details'].includes(a)){storyPresentationAction(a);return;}if(a==='stories'){view='stories';wizard=null;render();return;}if(a==='friends'){view='friends';wizard=null;render();await loadFriends();return;}if(a==='friend-refresh'){await loadFriends();return;}if(a==='friend-invite-picker'){await inviteFriendsDialog();return;}if(a==='friend-copy'){try{await navigator.clipboard.writeText(friendState.code);toast('Friend code copied.');}catch{toast('Select and copy your friend code.');}return;}if(a.startsWith('mp-')){await multiplayerAction(a);return;}if(syncing&&view==='wizard')return;if(a==='roster-toggle'){rosterExpanded=!rosterExpanded;render();$('[data-act="roster-toggle"]')?.focus?.();return;}if(a==='matches-toggle'){matchesExpanded=!matchesExpanded;render();$('[data-act="matches-toggle"]')?.focus?.();return;}if(a==='retry-preferences'){await loadPreferences();return;}if(a==='retry-roster'){await loadRoster();return;}if(a==='refresh-home'){await refreshCloud();return;}if(['champions','notifications','history','rename','duplicate','restart','pause','resume','archive','skip','preset-save','preferences','report'].includes(a)){await qolAction(a);return;}if(a==='start')startWizard();if(a==='home'||a==='cancel'){view='home';wizard=null;render()}if(a==='connect')accountDialog();if(a==='next'&&wizard&&canAdvance(wizard)){if(wizard.step===2&&qolReady){try{wizard.name=cleanName(wizard.name)}catch(e){toast(e.message);return;}}wizard.step++;render()}if(a==='prev'&&wizard&&wizard.step>0){wizard.step--;render()}if(a==='allroles'){wizard.roles=ROLES.map(r=>r.id);render()}if(a==='clearroles'){wizard.roles=[];render()}if(a==='sync')sync();if(a==='details')refreshCloud();if(a==='admin-refresh'&&adminAllowed)loadAdmin();if(a==='launch'){try{if(!wizard||wizard.step!==steps.length-1||!['solo','multi'].includes(wizard.playerMode)||!['az','bingo','yuumi'].includes(wizard.type))return;validateRules(wizard);if(wizard.type==='bingo'&&(poolPreview(wizard)?.roster.length||0)<wizard.bingo.size**2)throw Error('Not enough enabled champions.');if(syncing||cloudLoading)return;const rules={mode:wizard.mode,roles:wizard.roles,condition:wizard.condition,target:wizard.target};
-const extra=wizard.type==='yuumi'?{type:'yuumi',name:wizard.name}:wizard.type==='bingo'?{type:'bingo',bingo:validateBingo(wizard.bingo),name:wizard.name,pool:wizardPool(wizard)}:qolReady?{name:wizard.name,pool:wizardPool(wizard)}:{};const generation=authGeneration;let c;if(wizard.playerMode==='multi'){if(!multiUser||!optimizationActive)return;syncing=true;render();try{const created=await getAPI('/api/lobbies','POST',{mode:wizard.multiplayerMode,rules,...extra});if(generation!==authGeneration)return;lobby=created;const invite=wizard.inviteFriend;wizard=null;view='lobby';lastLobbyRefresh=Date.now();lobbyError='';if(invite&&friendsEnabled){try{await getAPI('/api/friends/action','POST',{action:'invite',id:invite.id,lobbyId:created.id});if(generation===authGeneration)toast('Lobby invitation sent.');}catch(e){if(generation===authGeneration)toast('Lobby created, but invitation failed: '+e.message);}}}finally{if(generation===authGeneration){syncing=false;render();}}return;}if(cloud){syncing=true;render();try{c=await getAPI('/api/challenges','POST',multiUser?{rules,...extra}:{rules,...extra,account:{name:account.gameName,tag:account.tagLine,region:account.region}})}finally{if(generation===authGeneration)syncing=false;}}else c=createChallenge({rules,roster,account,patch,...extra,preferences});if(generation!==authGeneration)return;challenges=[c,...challenges];selected=c.id;save();view='challenge';wizard=null;filter='';slotFilter='all';matchFilter='all';rosterExpanded=false;matchesExpanded=false;syncError='';syncMessage='';render();sync()}catch(e){toast(e.message);render()}}if(a==='delete'){const c=current();if(c&&confirm('Delete this challenge and all its saved progress?')){if(syncing||cloudLoading)return;const generation=authGeneration;if(cloud){syncing=true;try{await getAPI('/api/challenges/'+encodeURIComponent(c.id),'DELETE')}catch(e){toast(e.message);return}finally{if(generation===authGeneration)syncing=false;}}if(generation!==authGeneration)return;challenges=challenges.filter(x=>x.id!==c.id);selected=null;view=c.type==='story'?'stories':'home';save();render()}}}
+const extra=wizard.type==='yuumi'?{type:'yuumi',name:wizard.name}:wizard.type==='bingo'?{type:'bingo',bingo:validateBingo(wizard.bingo),name:wizard.name,pool:wizardPool(wizard)}:qolReady?{name:wizard.name,pool:wizardPool(wizard)}:{};const generation=authGeneration;let c;if(wizard.playerMode==='multi'){if(!multiUser||!optimizationActive)return;++lobbyEpoch;syncing=true;render();try{const created=await getAPI('/api/lobbies','POST',{mode:wizard.multiplayerMode,rules,...extra});if(generation!==authGeneration)return;lobby=created;const invite=wizard.inviteFriend;wizard=null;view='lobby';lastLobbyRefresh=Date.now();lobbyError='';if(invite&&friendsEnabled){try{await getAPI('/api/friends/action','POST',{action:'invite',id:invite.id,lobbyId:created.id});if(generation===authGeneration)toast('Lobby invitation sent.');}catch(e){if(generation===authGeneration)toast('Lobby created, but invitation failed: '+e.message);}}}finally{if(generation===authGeneration){syncing=false;render();}}return;}if(cloud){syncing=true;render();try{c=await getAPI('/api/challenges','POST',multiUser?{rules,...extra}:{rules,...extra,account:{name:account.gameName,tag:account.tagLine,region:account.region}})}finally{if(generation===authGeneration)syncing=false;}}else c=createChallenge({rules,roster,account,patch,...extra,preferences});if(generation!==authGeneration)return;challenges=[c,...challenges];selected=c.id;save();view='challenge';wizard=null;filter='';slotFilter='all';matchFilter='all';rosterExpanded=false;matchesExpanded=false;syncError='';syncMessage='';render();sync()}catch(e){toast(e.message);render()}}if(a==='delete'){const c=current();if(c&&confirm('Delete this challenge and all its saved progress?')){if(syncing||cloudLoading)return;const generation=authGeneration;if(cloud){syncing=true;try{await getAPI('/api/challenges/'+encodeURIComponent(c.id),'DELETE')}catch(e){toast(e.message);return}finally{if(generation===authGeneration)syncing=false;}}if(generation!==authGeneration)return;challenges=challenges.filter(x=>x.id!==c.id);selected=null;view=c.type==='story'?'stories':'home';save();render()}}}
 const mpLabel=mode=>mode==='coop'?'Co-op':'Race';
 const mpStatus=status=>({waiting:'Waiting for players',active:'In progress',finished:'Completed',cancelled:'Closed'})[status]||status;
-async function loadLobbies(){
-  if(!multiUser||!optimizationActive||lobbyLoading||lobbyBusy||accountBusy||!account)return;
-  const generation=authGeneration;lobbyLoading=true;lobbyError='';render();
-  try{const data=await getAPI('/api/lobbies');if(generation===authGeneration){lobbies=data.lobbies;lastLobbyRefresh=Date.now();}}
-  catch(e){if(generation===authGeneration)lobbyError=e.message;}
-  finally{if(generation===authGeneration){lobbyLoading=false;render();}}
+async function loadLobbies({quiet=false}={}){
+  if(!multiUser||!optimizationActive||(quiet&&(lobbyLoading||lobbyRefreshing))||lobbyBusy||accountBusy||friendsBusy||syncing||!account)return;
+  const generation=authGeneration,epoch=quiet?lobbyEpoch:++lobbyEpoch,loadSeq=quiet?0:++lobbyLoadSeq,oldError=lobbyError;
+  if(quiet)lobbyRefreshing=true;else{lobbyLoading=true;render();}
+  lastLobbyRefresh=Date.now();socialDirtyLobby=false;
+  let changed=false;
+  try{const data=await getAPI('/api/lobbies');if(generation===authGeneration&&epoch===lobbyEpoch&&view==='multiplayer'){changed=JSON.stringify(lobbies)!==JSON.stringify(data.lobbies);lobbies=data.lobbies;lobbyError='';}}
+  catch(e){if(generation===authGeneration&&epoch===lobbyEpoch&&view==='multiplayer')lobbyError=e.message;}
+  finally{if(generation===authGeneration){if(quiet)lobbyRefreshing=false;else if(loadSeq===lobbyLoadSeq)lobbyLoading=false;if(view==='multiplayer'&&epoch===lobbyEpoch&&(!quiet||changed||oldError!==lobbyError))render();}}
 }
-async function loadLobby(id=lobby?.id){
-  if(!id||lobbyLoading||lobbyBusy||accountBusy||!account)return;
-  const generation=authGeneration;lobbyLoading=true;lobbyError='';
-  try{const data=await getAPI('/api/lobbies/'+encodeURIComponent(id));if(generation===authGeneration&&view==='lobby'){lobby=data;lastLobbyRefresh=Date.now();}}
-  catch(e){if(generation===authGeneration&&view==='lobby')lobbyError=e.message;}
-  finally{if(generation===authGeneration){lobbyLoading=false;render();}}
+async function loadLobby(id=lobby?.id,{quiet=false}={}){
+  if(!id||(quiet&&(lobbyLoading||lobbyRefreshing))||lobbyBusy||accountBusy||friendsBusy||syncing||!account)return;
+  const generation=authGeneration,epoch=quiet?lobbyEpoch:++lobbyEpoch,loadSeq=quiet?0:++lobbyLoadSeq,oldError=lobbyError;
+  if(quiet)lobbyRefreshing=true;else lobbyLoading=true;
+  lastLobbyRefresh=Date.now();socialDirtyLobby=false;
+  let changed=false;
+  const relevant=()=>generation===authGeneration&&epoch===lobbyEpoch&&view==='lobby'&&(!lobby||lobby.id===id);
+  try{const data=await getAPI('/api/lobbies/'+encodeURIComponent(id));if(relevant()){changed=JSON.stringify(lobby)!==JSON.stringify(data);lobby=data;lobbyError='';}}
+  catch(e){if(relevant())lobbyError=e.message;}
+  finally{if(generation===authGeneration){if(quiet)lobbyRefreshing=false;else if(loadSeq===lobbyLoadSeq)lobbyLoading=false;if(relevant()&&(!quiet||changed||oldError!==lobbyError))render();}}
 }
 function renderMultiplayer(){
   app.innerHTML=`<div class="heading-row"><div><button class="ghost" data-act="home">← My challenges</button><h1>Multiplayer</h1><p class="muted">Race your friends or complete a shared A–Z journey.</p></div><div class="row"><button class="ghost" data-act="mp-join">Join with code</button><button class="primary" data-act="mp-create">＋ Create lobby</button></div></div>
   ${lobbyError?'<div class="notice error">'+esc(lobbyError)+'</div>':''}
   <div class="section-head"><h2>Your lobbies</h2><button class="ghost" data-act="mp-refresh" ${lobbyLoading?'disabled':''}>↻ Refresh</button></div>
-  ${lobbies.length?'<div class="history-grid">'+lobbies.map(l=>'<button class="card history-card" data-lobby="'+esc(l.id)+'"><div class="row"><span class="pill gold">'+(l.type==='bingo'?'Bingo':mpLabel(l.mode))+'</span><span class="pill">'+esc(mpStatus(l.status))+'</span></div><h3>'+esc(l.name)+'</h3><div class="small">'+l.players+' players · '+esc(date(l.created_at))+'</div></button>').join('')+'</div>':'<div class="card progress-card"><h2>'+ (lobbyLoading?'Loading lobbies…':'No lobbies yet')+'</h2><p class="muted">Create a lobby or join a friend using their invite code.</p></div>'}`;bind();app.querySelectorAll('[data-lobby]').forEach(b=>b.onclick=()=>{lobby=null;view='lobby';render();loadLobby(b.dataset.lobby)});
+  ${lobbies.length?'<div class="history-grid">'+lobbies.map(l=>'<button class="card history-card" data-lobby="'+esc(l.id)+'"><div class="row"><span class="pill gold">'+(l.type==='bingo'?'Bingo':mpLabel(l.mode))+'</span><span class="pill">'+esc(mpStatus(l.status))+'</span></div><h3>'+esc(l.name)+'</h3><div class="small">'+l.players+' players · '+esc(date(l.created_at))+'</div></button>').join('')+'</div>':'<div class="card progress-card"><h2>'+ (lobbyLoading?'Loading lobbies…':'No lobbies yet')+'</h2><p class="muted">Create a lobby or join a friend using their invite code.</p></div>'}`;bind();app.querySelectorAll('[data-lobby]').forEach(b=>b.onclick=()=>{++lobbyEpoch;lobby=null;view='lobby';render();loadLobby(b.dataset.lobby)});
 }
 function renderLobby(){
   if(!lobby){app.innerHTML='<button class="ghost" data-act="mp-home">← Multiplayer</button><div class="notice">'+esc(lobbyError||'Loading lobby…')+'</div>';bind();return;}
@@ -476,26 +507,26 @@ function renderLobby(){
 async function multiplayerAction(a){
   if(!multiUser||!optimizationActive||accountBusy)return;
   if(!account){accountDialog();return;}
-  if(a==='mp-home'){view='multiplayer';lobby=null;render();await loadLobbies();return;}
+  if(a==='mp-home'){++lobbyEpoch;view='multiplayer';lobby=null;render();await loadLobbies();return;}
   if(a==='mp-create'){startWizard();wizard.playerMode='multi';render();return;}
   if(a==='mp-join'){
     if(!account){accountDialog();return;}
     openDialog(dialogHeading('Join multiplayer lobby')+'<form class="form" id="mp-join-form"><label>Invite code<input name="code" required maxlength="20" autocomplete="off" placeholder="12-character code"></label><p class="error-text" id="mp-join-error"></p><button class="primary" type="submit">Join lobby</button></form>');
-    $('#mp-join-form').onsubmit=async e=>{e.preventDefault();if(lobbyBusy)return;const generation=authGeneration;const form=e.currentTarget,button=form.querySelector('button');button.disabled=true;lobbyBusy=true;try{const joined=await getAPI('/api/lobbies/join','POST',{code:new FormData(form).get('code')});if(generation!==authGeneration)return;lobby=joined;view='lobby';wizard=null;lobbyError='';lastLobbyRefresh=Date.now();modal.close();render();}catch(e){if(generation===authGeneration)$('#mp-join-error').textContent=e.message;}finally{if(generation===authGeneration){lobbyBusy=false;button.disabled=false;render();}}};return;
+    $('#mp-join-form').onsubmit=async e=>{e.preventDefault();if(lobbyBusy)return;const generation=authGeneration;const form=e.currentTarget,button=form.querySelector('button');button.disabled=true;++lobbyEpoch;lobbyBusy=true;try{const joined=await getAPI('/api/lobbies/join','POST',{code:new FormData(form).get('code')});if(generation!==authGeneration)return;lobby=joined;view='lobby';wizard=null;lobbyError='';lastLobbyRefresh=Date.now();modal.close();render();}catch(e){if(generation===authGeneration)$('#mp-join-error').textContent=e.message;}finally{if(generation===authGeneration){lobbyBusy=false;button.disabled=false;render();}}};return;
   }
   if(a==='mp-refresh'){if(view==='multiplayer')await loadLobbies();else await loadLobby();return;}
   if(!lobby||lobbyBusy||lobbyLoading)return;
   if(a==='mp-copy'){try{await navigator.clipboard.writeText(lobby.code);toast('Invite code copied.');}catch{toast('Select and copy the invite code manually.');}return;}
   if(a==='mp-leave'&&!confirm(lobby.status==='active'?'Forfeit this multiplayer challenge? Your existing team contribution is retained.':lobby.host?'Close this lobby for everyone?':'Leave this lobby?'))return;
   const action={'mp-ready':'ready','mp-start':'start','mp-leave':'leave','mp-sync':'sync'}[a];if(!action)return;
-  const generation=authGeneration,id=lobby.id;lobbyBusy=true;lobbyError='';render();
+  const generation=authGeneration,id=lobby.id;++lobbyEpoch;lobbyBusy=true;lobbyError='';render();
   try{const data=await getAPI('/api/lobbies/'+encodeURIComponent(id)+'/'+action,'POST',action==='ready'?{ready:!lobby.ready}:undefined);if(generation!==authGeneration)return;if(data.left){lobby=null;view='multiplayer';lobbyBusy=false;await loadLobbies();}else if(view==='lobby'&&lobby?.id===id){lobby=data;lastLobbyRefresh=Date.now();}}
   catch(e){if(generation===authGeneration)lobbyError=e.message;}
-  finally{if(generation===authGeneration){lobbyBusy=false;render();}}
+  finally{if(generation===authGeneration){lobbyBusy=false;socialDirtyLobby=true;render();}}
 }
 function openDialog(html){$('#modal-body').innerHTML=html;if(!modal.open)modal.showModal();$('#close-modal').onclick=()=>modal.close()}
 function dialogHeading(title){return '<div class="modal-title"><h2>'+esc(title)+'</h2><button class="icon-btn" id="close-modal" aria-label="Close">✕</button></div>'}
-function clearAccountViews(){storyReader=null;friendState={code:null,friends:[],invites:[]};lastFriendsRefresh=0;rosterExpanded=false;matchesExpanded=false;challenges=[];selected=null;view='home';wizard=null;lobby=null;lobbies=[];notifications=[];showHistory=false;syncError='';syncMessage='';lobbyError='';lastCloudRefresh=0;lastLobbyRefresh=0;}
+function clearAccountViews(){++friendEpoch;++lobbyEpoch;friendDraft='';friendSnapshotKnown=false;socialDirtyFriends=true;socialDirtyLobby=true;storyReader=null;friendState={code:null,friends:[],invites:[]};lastFriendsRefresh=0;rosterExpanded=false;matchesExpanded=false;challenges=[];selected=null;view='home';wizard=null;lobby=null;lobbies=[];notifications=[];showHistory=false;syncError='';syncMessage='';lobbyError='';lastCloudRefresh=0;lastLobbyRefresh=0;}
 function accountRequestBusy(){return accountBusy||syncing||cloudLoading||lobbyBusy||lobbyLoading||preferencesBusy||friendsBusy;}
 function unlinkDialog(){
   if(!multiUser||!account)return;
@@ -547,10 +578,10 @@ function bindBingoClaims(isMulti){
   if(!slot||slot.completedAt!=null||!source.jokerAvailable||syncing||cloudLoading||lobbyBusy||lobbyLoading||accountBusy)return;
   if(!confirm('Use your only joker on '+slot.name+'? This square will be completed.'))return;
   if(!isMulti){try{await manage({action:'joker',key})}catch(e){toast(e.message)}return;}
-  const generation=authGeneration,id=lobby.id;lobbyBusy=true;lobbyError='';render();
+  const generation=authGeneration,id=lobby.id;++lobbyEpoch;lobbyBusy=true;lobbyError='';render();
   try{const updated=await getAPI('/api/lobbies/'+encodeURIComponent(id)+'/joker','POST',{key});if(generation===authGeneration&&lobby?.id===id){lobby=updated;lastLobbyRefresh=Date.now();}}
   catch(e){if(generation===authGeneration)lobbyError=e.message;}
-  finally{if(generation===authGeneration){lobbyBusy=false;render();}}
+  finally{if(generation===authGeneration){lobbyBusy=false;socialDirtyLobby=true;render();}}
  });
 }
 function renderBingoChallenge(c,p){
@@ -771,7 +802,7 @@ function renderAdmin(){
 async function applySession(session){
   const previous=authSession?.user?.id;authSession=session;
   if(previous===session?.user?.id){if(authRecovery||!session)render();return;}
-  const generation=++authGeneration;storyReader=null;if(modal.open)modal.close();
+  const generation=++authGeneration;stopSocialUpdates();friendDraft='';friendSnapshotKnown=false;friendsManualLoading=false;friendReadPromise=null;++friendEpoch;++lobbyEpoch;lobbyRefreshing=false;storyReader=null;if(modal.open)modal.close();
   friendState={code:null,friends:[],invites:[]};friendsLoading=false;friendsBusy=false;friendsError='';lastFriendsRefresh=0;archivedAccount=null;accountBusy=false;setupRequired=false;preferencesLoading=false;setupBusy=false;setupError='';setupRole='';setupMode='';lobby=null;lobbies=[];lobbyLoading=false;lobbyBusy=false;lobbyError='';lastLobbyRefresh=0;challenges=[];account=null;selected=null;view='home';wizard=null;preferences=validatePreferences({});qolReady=false;preferencesBusy=false;notifications=[];reportList=[];showHistory=false;preferenceError='';syncError='';syncMessage='';cloudLoading=false;syncing=false;optimizationActive=false;adminAllowed=false;adminData=null;adminError='';adminLoading=false;lastCloudRefresh=0;accessState='checking';approvals=null;approvalBusy=false;
   render();
   if(!session||authRecovery)return;
@@ -809,11 +840,36 @@ async function boot(){
   authBooting=false;render();loadRoster();if(cloud)refreshCloud();else if(current())sync();
 }
 $('#account-btn').onclick=accountDialog;$('#settings-btn').onclick=settingsDialog;$('.brand').onclick=e=>{e.preventDefault();if(!authBusy&&!accountBusy&&!syncing){view='home';wizard=null;render()}};
-boot();setInterval(()=>{if(friendsEnabled&&authSession&&accessState==='approved'&&!document.hidden&&!modal.open&&!friendsBusy&&!friendsLoading&&view!=='friends'&&Date.now()-lastFriendsRefresh>60000)loadFriends({quiet:true})},60000);setInterval(()=>{if(!document.hidden&&multiUser&&authSession&&!authRecovery&&accessState==='approved'&&!lobbyBusy&&!lobbyLoading){if(view==='lobby'&&lobby&&Date.now()-lastLobbyRefresh>=20000)loadLobby();if(view==='multiplayer'&&Date.now()-lastLobbyRefresh>=60000)loadLobbies();}},20000);setInterval(()=>{if(document.hidden||syncing||authBooting||authInitError||multiUser&&(!authSession||authRecovery))return;if(cloud){if(!['admin','wizard','lobby','multiplayer'].includes(view)&&(!optimizationActive||Date.now()-lastCloudRefresh>=(view==='challenge'?120000:300000)))refreshCloud();}else if(view==='challenge'&&current()&&(!current().lastSync||Date.now()-current().lastSync>120000))sync()},60000);
-document.addEventListener('visibilitychange',()=>{if(document.hidden||syncing||authBooting||authInitError||multiUser&&(!authSession||authRecovery))return;if(cloud){if(view==='lobby')loadLobby();else if(view==='multiplayer')loadLobbies();else if(view!=='admin'&&view!=='wizard')refreshCloud();}else if(view==='challenge'&&current()&&(!current().lastSync||Date.now()-current().lastSync>120000))sync()});
-
-
-
-
-
-
+function stopSocialUpdates(){
+ const previous=socialChannel;socialChannel=null;socialLive=false;socialDirtyFriends=true;socialDirtyLobby=true;
+ if(previous&&authClient?.removeChannel)Promise.resolve(authClient.removeChannel(previous)).catch(()=>{});
+}
+function startSocialUpdates(){
+ if(socialChannel||!authClient?.channel||!authSession?.user?.id)return;
+ const generation=authGeneration,id=authSession.user.id;
+ try{
+  const channel=authClient.channel('odyssey-social-'+id);
+  socialChannel=channel;
+  const signal=()=>{if(generation===authGeneration&&socialChannel===channel){socialDirtyFriends=true;socialDirtyLobby=true;}};
+  for(const event of ['INSERT','UPDATE'])channel.on('postgres_changes',{event,schema:'public',table:'odyssey_social_updates',filter:'owner_id=eq.'+id},signal);
+  channel.subscribe(status=>{
+   if(generation!==authGeneration||socialChannel!==channel)return;
+   socialLive=status==='SUBSCRIBED';
+   if(socialLive)signal(); // Catch anything that changed while reconnecting.
+  });
+ }catch{socialLive=false;}
+}
+function socialTick(force=false){
+ if(document.hidden||authBooting||authInitError||authRecovery||!multiUser||!authSession||accessState!=='approved'||accountBusy)return;
+ if(friendsEnabled)startSocialUpdates();
+ const now=Date.now();
+ if(friendsEnabled&&!friendsLoading&&!friendsBusy&&(force||socialDirtyFriends||now-lastFriendsRefresh>=(socialLive?60000:view==='friends'?8000:20000)))loadFriends({quiet:true});
+ if(!optimizationActive||!account||lobbyBusy||lobbyLoading||lobbyRefreshing||friendsBusy||syncing)return;
+ const interval=socialLive?(view==='lobby'&&lobby?.status==='active'?20000:60000):view==='lobby'?5000:15000;
+ if(force||socialDirtyLobby||now-lastLobbyRefresh>=interval){
+  if(view==='lobby'&&lobby)loadLobby(lobby.id,{quiet:true});
+  else if(view==='multiplayer')loadLobbies({quiet:true});
+ }
+}
+boot();setInterval(socialTick,1000);setInterval(()=>{if(document.hidden||syncing||authBooting||authInitError||multiUser&&(!authSession||authRecovery))return;if(cloud){if(!['admin','wizard','lobby','multiplayer'].includes(view)&&(!optimizationActive||Date.now()-lastCloudRefresh>=(view==='challenge'?120000:300000)))refreshCloud();}else if(view==='challenge'&&current()&&(!current().lastSync||Date.now()-current().lastSync>120000))sync()},60000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden||syncing||authBooting||authInitError||multiUser&&(!authSession||authRecovery))return;if(cloud){socialTick(true);if(!['lobby','multiplayer','admin','wizard'].includes(view))refreshCloud();}else if(view==='challenge'&&current()&&(!current().lastSync||Date.now()-current().lastSync>120000))sync()});
